@@ -6,6 +6,7 @@ import { DatabaseConstruct } from './constructs/database';
 import { ApiConstruct } from './constructs/api';
 import { FrontendConstruct } from './constructs/frontend';
 import { JobsConstruct } from './constructs/jobs';
+import { DeployArtifactsConstruct } from './constructs/deploy-artifacts';
 
 export interface TheDropStackProps extends StackProps {
   envName: 'dev' | 'prod';
@@ -48,6 +49,9 @@ export class TheDropStack extends Stack {
     new FrontendConstruct(this, 'Frontend', {
       envName,
       apiEnvironment: api.environment,
+      secrets,
     });
+
+    new DeployArtifactsConstruct(this, 'DeployArtifacts', { envName });
   }
 }
