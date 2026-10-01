@@ -22,7 +22,7 @@ export interface SecretsConstructProps {
  * parameters), so no live AWS SSM values are needed to run `cdk synth`.
  */
 export class SecretsConstruct extends Construct {
-  private readonly prefix: string;
+  readonly prefix: string;
 
   constructor(scope: Construct, id: string, props: SecretsConstructProps) {
     super(scope, id);

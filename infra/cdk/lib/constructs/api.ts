@@ -45,12 +45,16 @@ export class ApiConstruct extends Construct {
         iam.ManagedPolicy.fromAwsManagedPolicyName('AWSElasticBeanstalkMulticontainerDocker'),
       ],
     });
-    // Read-only access to this env's SSM secrets (jwt-secret, API keys),
-    // scoped to the /the-drop/{env}/* path.
+    // Read-only access to this env's SSM secrets (jwt-secret, API keys).
+    // GetParametersByPath is authorized against the path itself
+    // (/the-drop/{env}), which the /* pattern doesn't match, so both are listed.
     instanceRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath'],
-        resources: [`arn:aws:ssm:*:*:parameter${props.secrets.parameterPath('*')}`],
+        resources: [
+          `arn:aws:ssm:*:*:parameter${props.secrets.prefix}`,
+          `arn:aws:ssm:*:*:parameter${props.secrets.parameterPath('*')}`,
+        ],
       }),
     );
 
