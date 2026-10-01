@@ -1,0 +1,6 @@
+CREATE UNIQUE INDEX "idx_notifications_unique_event_tomorrow" ON "notifications" USING btree ("user_id",("data" ->> 'eventId'),("data" ->> 'eventDate')) WHERE "notifications"."type" = 'EVENT_TOMORROW';--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_notifications_unique_event_cancelled" ON "notifications" USING btree ("user_id",("data" ->> 'eventId')) WHERE "notifications"."type" = 'EVENT_CANCELLED';--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_notifications_unique_event_rescheduled" ON "notifications" USING btree ("user_id",("data" ->> 'eventId')) WHERE "notifications"."type" = 'EVENT_RESCHEDULED';--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_notifications_unique_artist_new_event" ON "notifications" USING btree ("user_id",("data" ->> 'eventId')) WHERE "notifications"."type" = 'ARTIST_NEW_EVENT';--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_notifications_unique_submission_approved" ON "notifications" USING btree ("user_id",("data" ->> 'submissionId')) WHERE "notifications"."type" = 'SUBMISSION_APPROVED';--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_notifications_unique_submission_rejected" ON "notifications" USING btree ("user_id",("data" ->> 'submissionId')) WHERE "notifications"."type" = 'SUBMISSION_REJECTED';

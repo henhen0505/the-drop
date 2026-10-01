@@ -16,6 +16,7 @@ import {
   scanSubmissionUpdates,
 } from '../../../../src/modules/notifications/notification-triggers';
 import {
+  insertsInto,
   installFakeDb,
   stepArg,
   tableOf,
@@ -34,6 +35,11 @@ interface World {
 
 function world(w: World): OpResolver {
   return (op) => {
+    if (op.root === 'insert' && tableOf(op) === notifications) {
+      // .returning() with no conflicts: one row back per inserted value.
+      const values = (stepArg(op, 'values') as Record<string, unknown>[] | undefined) ?? [];
+      return values.map((_, i) => ({ id: `fake-notification-${i}` }));
+    }
     if (op.root !== 'select') return undefined;
     const table = tableOf(op);
     if (table === notificationPreferences) return w.prefsRows ?? [];
@@ -48,8 +54,12 @@ function useWorld(w: World): void {
   ops = installFakeDb(db as never, [], world(w)).ops;
 }
 
+function insertOp(): RecordedOp | undefined {
+  return insertsInto(ops, notifications)[0];
+}
+
 function insertedValues(): Record<string, unknown>[] {
-  const op = ops.find((o) => o.root === 'insert' && tableOf(o) === notifications);
+  const op = insertOp();
   if (!op) return [];
   return stepArg(op, 'values') as Record<string, unknown>[];
 }
@@ -76,6 +86,24 @@ describe('scanEventTomorrow', () => {
         data: { eventId: 'ev1', eventDate: '2026-10-09' },
       }),
     ]);
+  });
+
+  it('inserts with onConflictDoNothing so unique-index conflicts are skipped', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Knock2 Live',
+          startsAt: new Date('2026-10-09T20:00:00Z'),
+        },
+      ],
+    });
+
+    await scanEventTomorrow();
+
+    const op = insertOp();
+    expect(op?.steps.some((step) => step.name === 'onConflictDoNothing')).toBe(true);
   });
 
   it('skips a user who has turned the eventTomorrow preference off', async () => {

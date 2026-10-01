@@ -142,16 +142,21 @@ async function filterAlreadyNotifiedForDate<T extends { userId: string; entityId
 async function insertNotifications(candidates: Candidate[]): Promise<number> {
   if (candidates.length === 0) return 0;
 
-  await db.insert(notifications).values(
-    candidates.map((candidate) => ({
-      userId: candidate.userId,
-      type: candidate.type,
-      title: candidate.title,
-      body: candidate.body,
-      data: candidate.data,
-    })),
-  );
-  return candidates.length;
+  // A conflict here means an overlapping scan beat us past the check above; skip it, don't throw.
+  const inserted = await db
+    .insert(notifications)
+    .values(
+      candidates.map((candidate) => ({
+        userId: candidate.userId,
+        type: candidate.type,
+        title: candidate.title,
+        body: candidate.body,
+        data: candidate.data,
+      })),
+    )
+    .onConflictDoNothing()
+    .returning({ id: notifications.id });
+  return inserted.length;
 }
 
 export async function scanEventTomorrow(): Promise<number> {
