@@ -30,15 +30,23 @@ describe('resolveVenue', () => {
   it('returns null without touching the database when the source gave no venue name or city', async () => {
     const { tx, ops } = createFakeTx();
 
-    await expect(resolveVenue(tx, incomingEvent({ venueName: null }), 'TICKETMASTER')).resolves.toBeNull();
-    await expect(resolveVenue(tx, incomingEvent({ venueCity: null }), 'TICKETMASTER')).resolves.toBeNull();
+    await expect(
+      resolveVenue(tx, incomingEvent({ venueName: null }), 'TICKETMASTER'),
+    ).resolves.toBeNull();
+    await expect(
+      resolveVenue(tx, incomingEvent({ venueCity: null }), 'TICKETMASTER'),
+    ).resolves.toBeNull();
     expect(ops).toHaveLength(0);
   });
 
   it('matches on the Ticketmaster venue ID first', async () => {
     const { tx, ops } = createFakeTx([[{ id: 'v-tm' }]]);
 
-    const id = await resolveVenue(tx, incomingEvent({ venueTicketmasterId: 'tm-9' }), 'TICKETMASTER');
+    const id = await resolveVenue(
+      tx,
+      incomingEvent({ venueTicketmasterId: 'tm-9' }),
+      'TICKETMASTER',
+    );
 
     expect(id).toBe('v-tm');
     expect(ops).toHaveLength(1);
@@ -87,7 +95,11 @@ describe('resolveVenue', () => {
       [{ id: 'v-new' }],
     ]);
 
-    const id = await resolveVenue(tx, incomingEvent({ venueTicketmasterId: 'tm-9' }), 'TICKETMASTER');
+    const id = await resolveVenue(
+      tx,
+      incomingEvent({ venueTicketmasterId: 'tm-9' }),
+      'TICKETMASTER',
+    );
 
     expect(id).toBe('v-new');
     const [created] = insertsInto(ops, venues);

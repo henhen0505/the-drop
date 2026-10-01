@@ -1,9 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type {
-  MarkAllReadResult,
-  MarkReadResult,
-  NotificationListResponse,
-} from '@the-drop/types';
+import type { MarkAllReadResult, MarkReadResult, NotificationListResponse } from '@the-drop/types';
 import { api, apiClient } from '../services/api';
 
 const REFETCH_INTERVAL_MS = 60_000;
@@ -23,7 +19,11 @@ export interface UseNotificationsOptions {
  * header dropdown (first page only) and the optional full /notifications
  * page (with scroll) can share one hook.
  */
-export function useNotifications({ unreadOnly, limit, enabled = true }: UseNotificationsOptions = {}) {
+export function useNotifications({
+  unreadOnly,
+  limit,
+  enabled = true,
+}: UseNotificationsOptions = {}) {
   const queryClient = useQueryClient();
 
   const query = useInfiniteQuery({

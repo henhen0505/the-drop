@@ -53,7 +53,8 @@ describe('listArtistsSchema', () => {
 describe('getArtistSchema', () => {
   it('accepts a UUID', () => {
     expect(
-      getArtistSchema.params.safeParse({ idOrSlug: '550e8400-e29b-41d4-a716-446655440000' }).success,
+      getArtistSchema.params.safeParse({ idOrSlug: '550e8400-e29b-41d4-a716-446655440000' })
+        .success,
     ).toBe(true);
   });
 

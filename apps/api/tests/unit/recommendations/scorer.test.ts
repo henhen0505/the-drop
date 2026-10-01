@@ -183,7 +183,13 @@ describe('scoreVenueAffinity', () => {
 
 describe('computeComposite', () => {
   it('is 1 when every factor is 1 and 0 when every factor is 0', () => {
-    const all = { artistAffinity: 1, genreAffinity: 1, distanceScore: 1, priceFit: 1, venueAffinity: 1 };
+    const all = {
+      artistAffinity: 1,
+      genreAffinity: 1,
+      distanceScore: 1,
+      priceFit: 1,
+      venueAffinity: 1,
+    };
     expect(computeComposite(all)).toBeCloseTo(1, 10);
     expect(computeComposite(NO_FACTORS)).toBe(0);
   });
@@ -280,8 +286,12 @@ describe('scoreEvent', () => {
   });
 
   it('falls back to neutral distance when only one side has coordinates', () => {
-    expect(scoreEvent(scoreInput({ userLatitude: 40, userLongitude: -74 })).factors.distanceScore).toBe(0.5);
-    expect(scoreEvent(scoreInput({ venueLatitude: 40, venueLongitude: -74 })).factors.distanceScore).toBe(0.5);
+    expect(
+      scoreEvent(scoreInput({ userLatitude: 40, userLongitude: -74 })).factors.distanceScore,
+    ).toBe(0.5);
+    expect(
+      scoreEvent(scoreInput({ venueLatitude: 40, venueLongitude: -74 })).factors.distanceScore,
+    ).toBe(0.5);
   });
 
   it('feeds venue history and price prefs through to their factors', () => {
@@ -315,7 +325,13 @@ describe('buildExplanation', () => {
   });
 
   it('keeps only the two strongest contributions: artist (0.35) and genre (0.25) beat distance (0.20)', () => {
-    const factors = { ...NO_FACTORS, artistAffinity: 1, genreAffinity: 1, distanceScore: 1, venueAffinity: 1 };
+    const factors = {
+      ...NO_FACTORS,
+      artistAffinity: 1,
+      genreAffinity: 1,
+      distanceScore: 1,
+      venueAffinity: 1,
+    };
     const text = buildExplanation(
       factors,
       explanationContext({
@@ -355,12 +371,16 @@ describe('buildExplanation', () => {
 
   it('never claims proximity from the neutral fallback distance', () => {
     const factors = { ...NO_FACTORS, distanceScore: 0.5 };
-    expect(buildExplanation(factors, explanationContext({ distanceKm: null }))).toBe(EXPLANATION_FALLBACK);
+    expect(buildExplanation(factors, explanationContext({ distanceKm: null }))).toBe(
+      EXPLANATION_FALLBACK,
+    );
   });
 
   it('does not cite a distance the user is beyond their radius for', () => {
     const factors = { ...NO_FACTORS, distanceScore: 0 };
-    expect(buildExplanation(factors, explanationContext({ distanceKm: 900 }))).toBe(EXPLANATION_FALLBACK);
+    expect(buildExplanation(factors, explanationContext({ distanceKm: 900 }))).toBe(
+      EXPLANATION_FALLBACK,
+    );
   });
 
   it('handles singular and sub-mile distances', () => {
@@ -382,7 +402,10 @@ describe('buildExplanation', () => {
       EXPLANATION_FALLBACK,
     );
     expect(
-      buildExplanation({ ...NO_FACTORS, priceFit: 0 }, explanationContext({ priceFitEvaluated: true })),
+      buildExplanation(
+        { ...NO_FACTORS, priceFit: 0 },
+        explanationContext({ priceFitEvaluated: true }),
+      ),
     ).toBe(EXPLANATION_FALLBACK);
   });
 

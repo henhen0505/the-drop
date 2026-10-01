@@ -104,19 +104,36 @@ function world(w: World): OpResolver {
     if (table === events) {
       if (keys.includes('event')) {
         return w.event
-          ? [{ event: w.event, venueId: null, venueName: null, venueSlug: null, venueCity: null, venueState: null, ...w.detailVenue }]
+          ? [
+              {
+                event: w.event,
+                venueId: null,
+                venueName: null,
+                venueSlug: null,
+                venueCity: null,
+                venueState: null,
+                ...w.detailVenue,
+              },
+            ]
           : [];
       }
       if (keys.includes('artistCount')) return w.listRows ?? [];
       if (keys.length === 0) return w.event ? [w.event] : [];
-      if (keys.includes('status')) return w.event ? [{ id: EVENT_ID, title: w.event.title, status: w.event.status }] : [];
+      if (keys.includes('status'))
+        return w.event ? [{ id: EVENT_ID, title: w.event.title, status: w.event.status }] : [];
       return w.slugTaken ? [{ id: 'taken' }] : [];
     }
     if (table === venues) return w.venueExists ? [{ id: VENUE_ID }] : [];
     if (table === artists) return (w.knownArtistIds ?? []).map((id) => ({ id }));
     if (table === genres) return (w.knownGenreIds ?? []).map((id) => ({ id }));
-    if (table === eventArtists) return keys.includes('artistId') ? (w.currentArtistIds ?? []).map((artistId) => ({ artistId })) : [];
-    if (table === eventGenres) return keys.includes('genreId') ? (w.currentGenreIds ?? []).map((genreId) => ({ genreId })) : [];
+    if (table === eventArtists)
+      return keys.includes('artistId')
+        ? (w.currentArtistIds ?? []).map((artistId) => ({ artistId }))
+        : [];
+    if (table === eventGenres)
+      return keys.includes('genreId')
+        ? (w.currentGenreIds ?? []).map((genreId) => ({ genreId }))
+        : [];
     if (table === eventSources) return w.sources ?? [];
     if (table === incomingEvents) return w.ingested ? [{ id: 'inc' }] : [];
     if (table === communitySubmissions) return w.submitted ? [{ id: 'sub' }] : [];
@@ -224,7 +241,8 @@ describe('createAdminEvent', () => {
 
     await createAdminEvent(ADMIN, createInput({ artistIds: [A2, A1] }));
 
-    const lineup = writes('insert', eventArtists)[0]?.steps.find((s) => s.name === 'values')?.args[0];
+    const lineup = writes('insert', eventArtists)[0]?.steps.find((s) => s.name === 'values')
+      ?.args[0];
     expect(lineup).toEqual([
       { eventId: NEW_ID, artistId: A2, isHeadliner: true, sortOrder: 0 },
       { eventId: NEW_ID, artistId: A1, isHeadliner: false, sortOrder: 1 },
@@ -271,10 +289,14 @@ describe('createAdminEvent', () => {
 
   it('rejects an unknown venue, artist or genre before inserting anything', async () => {
     useWorld({ venueExists: false });
-    await expect(createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID }))).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID })),
+    ).rejects.toBeInstanceOf(ValidationError);
 
     useWorld({ knownArtistIds: [A1] });
-    await expect(createAdminEvent(ADMIN, createInput({ artistIds: [A1, A2] }))).rejects.toMatchObject({
+    await expect(
+      createAdminEvent(ADMIN, createInput({ artistIds: [A1, A2] })),
+    ).rejects.toMatchObject({
       message: 'Unknown artist IDs',
       details: { field: 'artistIds', missing: [A2] },
     });
@@ -305,7 +327,11 @@ describe('updateAdminEvent', () => {
   it('does nothing, and logs nothing, when the request changes nothing', async () => {
     useWorld({ event: eventRow() });
 
-    await update({ title: 'Knock2 at Brooklyn Mirage', startsAt: new Date('2026-10-17T22:00:00Z'), endsAt: null });
+    await update({
+      title: 'Knock2 at Brooklyn Mirage',
+      startsAt: new Date('2026-10-17T22:00:00Z'),
+      endsAt: null,
+    });
 
     expect(writes('update', events)).toHaveLength(0);
     expect(writes('insert', adminAuditLog)).toHaveLength(0);
@@ -358,7 +384,12 @@ describe('updateAdminEvent', () => {
   });
 
   it('clears a field when sent null', async () => {
-    useWorld({ event: eventRow({ description: 'Old text', fieldProvenance: { description: 'TICKETMASTER' } }) });
+    useWorld({
+      event: eventRow({
+        description: 'Old text',
+        fieldProvenance: { description: 'TICKETMASTER' },
+      }),
+    });
 
     await update({ description: null });
 
@@ -379,10 +410,14 @@ describe('updateAdminEvent', () => {
 
   it('rejects an end time at or before the resulting start time, using the stored value for whichever is not sent', async () => {
     useWorld({ event: eventRow({ endsAt: new Date('2026-10-18T04:00:00Z') }) });
-    await expect(update({ startsAt: new Date('2026-10-18T05:00:00Z') })).rejects.toBeInstanceOf(ValidationError);
+    await expect(update({ startsAt: new Date('2026-10-18T05:00:00Z') })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
 
     useWorld({ event: eventRow() });
-    await expect(update({ endsAt: new Date('2026-10-17T21:00:00Z') })).rejects.toBeInstanceOf(ValidationError);
+    await expect(update({ endsAt: new Date('2026-10-17T21:00:00Z') })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
     expect(writes('update', events)).toHaveLength(0);
   });
 
@@ -392,13 +427,16 @@ describe('updateAdminEvent', () => {
     await update({ artistIds: [A2, A1] });
 
     expect(writes('delete', eventArtists)).toHaveLength(1);
-    const lineup = writes('insert', eventArtists)[0]?.steps.find((s) => s.name === 'values')?.args[0];
+    const lineup = writes('insert', eventArtists)[0]?.steps.find((s) => s.name === 'values')
+      ?.args[0];
     expect(lineup).toEqual([
       { eventId: EVENT_ID, artistId: A2, isHeadliner: true, sortOrder: 0 },
       { eventId: EVENT_ID, artistId: A1, isHeadliner: false, sortOrder: 1 },
     ]);
     expect(writes('update', events).map((op) => setOf(op))).toContainEqual({ artistCount: 2 });
-    expect(auditValues()).toMatchObject({ details: expect.objectContaining({ artistIds: [A2, A1] }) });
+    expect(auditValues()).toMatchObject({
+      details: expect.objectContaining({ artistIds: [A2, A1] }),
+    });
   });
 
   it('leaves the lineup alone when the same artists are sent in the same order', async () => {
@@ -533,7 +571,9 @@ describe('listAdminEvents', () => {
       status: 'DRAFT',
       venue: null,
       artistCount: 2,
-      sources: [{ sourceType: 'TICKETMASTER', externalId: 'tm-1', sourceUrl: 'https://tm.example/1' }],
+      sources: [
+        { sourceType: 'TICKETMASTER', externalId: 'tm-1', sourceUrl: 'https://tm.example/1' },
+      ],
     });
     expect(result.cursor).toBeNull();
     const where = ops[0]?.steps.find((s) => s.name === 'where')?.args[0];
@@ -541,11 +581,25 @@ describe('listAdminEvents', () => {
   });
 
   it('includes the venue when there is one', async () => {
-    useWorld({ listRows: [listRow({ venueId: VENUE_ID, venueName: 'Brooklyn Mirage', venueCity: 'Brooklyn', venueState: 'NY' })] });
+    useWorld({
+      listRows: [
+        listRow({
+          venueId: VENUE_ID,
+          venueName: 'Brooklyn Mirage',
+          venueCity: 'Brooklyn',
+          venueState: 'NY',
+        }),
+      ],
+    });
 
     const result = await listAdminEvents({});
 
-    expect(result.data[0]?.venue).toEqual({ id: VENUE_ID, name: 'Brooklyn Mirage', city: 'Brooklyn', state: 'NY' });
+    expect(result.data[0]?.venue).toEqual({
+      id: VENUE_ID,
+      name: 'Brooklyn Mirage',
+      city: 'Brooklyn',
+      state: 'NY',
+    });
   });
 
   it('searches titles case-insensitively and escapes LIKE wildcards in the search text', async () => {
@@ -572,12 +626,17 @@ describe('listAdminEvents', () => {
     const result = await listAdminEvents({ limit: 1 });
 
     expect(result.data).toHaveLength(1);
-    expect(decodeCursor(result.cursor!)).toEqual({ createdAt: '2026-09-20T12:00:00.000Z', id: EVENT_ID });
+    expect(decodeCursor(result.cursor!)).toEqual({
+      createdAt: '2026-09-20T12:00:00.000Z',
+      id: EVENT_ID,
+    });
   });
 
   it('resumes strictly before the cursor and rejects a malformed one', async () => {
     useWorld({ listRows: [] });
-    await listAdminEvents({ cursor: encodeCursor({ createdAt: '2026-09-20T12:00:00.000Z', id: EVENT_ID }) });
+    await listAdminEvents({
+      cursor: encodeCursor({ createdAt: '2026-09-20T12:00:00.000Z', id: EVENT_ID }),
+    });
     expect(whereOf(ops[0], dialect).sql).toContain('("events"."created_at", "events"."id") < (');
 
     await expect(listAdminEvents({ cursor: 'bogus' })).rejects.toBeInstanceOf(ValidationError);
@@ -598,9 +657,21 @@ describe('getAdminEvent', () => {
   it('returns the full curated detail, including provenance and sources', async () => {
     useWorld({
       event: eventRow({ doorTime: '21:00:00', ageRestriction: '21+', venueId: VENUE_ID }),
-      detailVenue: { venueId: VENUE_ID, venueName: 'Brooklyn Mirage', venueSlug: 'brooklyn-mirage', venueCity: 'Brooklyn', venueState: 'NY' },
+      detailVenue: {
+        venueId: VENUE_ID,
+        venueName: 'Brooklyn Mirage',
+        venueSlug: 'brooklyn-mirage',
+        venueCity: 'Brooklyn',
+        venueState: 'NY',
+      },
       sources: [
-        { eventId: EVENT_ID, sourceType: 'COMMUNITY', externalId: 'sub-1', sourceUrl: null, lastSyncedAt: new Date('2026-09-20T00:00:00Z') },
+        {
+          eventId: EVENT_ID,
+          sourceType: 'COMMUNITY',
+          externalId: 'sub-1',
+          sourceUrl: null,
+          lastSyncedAt: new Date('2026-09-20T00:00:00Z'),
+        },
       ],
     });
 
@@ -614,7 +685,13 @@ describe('getAdminEvent', () => {
       primarySource: 'TICKETMASTER',
       confidence: 'TRUSTED_SOURCE',
       fieldProvenance: { title: 'TICKETMASTER', startsAt: 'TICKETMASTER' },
-      venue: { id: VENUE_ID, name: 'Brooklyn Mirage', slug: 'brooklyn-mirage', city: 'Brooklyn', state: 'NY' },
+      venue: {
+        id: VENUE_ID,
+        name: 'Brooklyn Mirage',
+        slug: 'brooklyn-mirage',
+        city: 'Brooklyn',
+        state: 'NY',
+      },
       artists: [],
       genres: [],
       sources: [{ sourceType: 'COMMUNITY', externalId: 'sub-1' }],

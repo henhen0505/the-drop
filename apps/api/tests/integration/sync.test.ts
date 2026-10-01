@@ -158,7 +158,9 @@ describe('GET /api/v1/admin/sync-status', () => {
       },
     ] as never);
 
-    const populated = await supertest(app).get('/api/v1/admin/sync-status').set('Authorization', AUTH);
+    const populated = await supertest(app)
+      .get('/api/v1/admin/sync-status')
+      .set('Authorization', AUTH);
     expect(populated.status).toBe(200);
     expect(populated.body.data[0]).toMatchObject({ sourceType: 'TICKETMASTER', eventsSynced: 42 });
   });

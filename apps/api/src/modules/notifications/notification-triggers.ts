@@ -115,9 +115,9 @@ async function filterAlreadyNotified<T extends { userId: string; entityId: strin
  * is silently dropped because a notification for that (userId, eventId) pair already exists from
  * the original date -- see notification-triggers.test.ts for the reschedule regression case.
  */
-async function filterAlreadyNotifiedForDate<T extends { userId: string; entityId: string; eventDate: string }>(
-  candidates: T[],
-): Promise<T[]> {
+async function filterAlreadyNotifiedForDate<
+  T extends { userId: string; entityId: string; eventDate: string },
+>(candidates: T[]): Promise<T[]> {
   if (candidates.length === 0) return candidates;
 
   const ids = [...new Set(candidates.map((candidate) => candidate.entityId))];
@@ -135,7 +135,8 @@ async function filterAlreadyNotifiedForDate<T extends { userId: string; entityId
     rows.map((row) => `${row.userId}:${row.entityId}:${row.eventDate ?? ''}`),
   );
   return candidates.filter(
-    (candidate) => !alreadyNotified.has(`${candidate.userId}:${candidate.entityId}:${candidate.eventDate}`),
+    (candidate) =>
+      !alreadyNotified.has(`${candidate.userId}:${candidate.entityId}:${candidate.eventDate}`),
   );
 }
 

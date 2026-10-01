@@ -68,7 +68,10 @@ export async function resolveVenue(
       backfill.seatgeekId = incoming.venueSeatgeekId;
     }
     if (Object.keys(backfill).length > 0) {
-      await tx.update(venues).set({ ...backfill, updatedAt: new Date() }).where(eq(venues.id, best.id));
+      await tx
+        .update(venues)
+        .set({ ...backfill, updatedAt: new Date() })
+        .where(eq(venues.id, best.id));
     }
     return best.id;
   }

@@ -12,7 +12,11 @@ function isConfigured(): boolean {
   return !!config.ticketmaster.apiKey;
 }
 
-async function tmFetch<T>(path: string, params: Record<string, string>, retryCount = 0): Promise<T> {
+async function tmFetch<T>(
+  path: string,
+  params: Record<string, string>,
+  retryCount = 0,
+): Promise<T> {
   const now = Date.now();
   const elapsed = now - lastRequestTime;
   if (elapsed < MIN_REQUEST_INTERVAL_MS) {

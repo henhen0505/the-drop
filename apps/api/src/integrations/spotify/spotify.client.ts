@@ -1,6 +1,10 @@
 import { config } from '../../config/index';
 import { logger } from '../../utils/logger';
-import type { SpotifyTokenResponse, SpotifyArtistRaw, SpotifySearchResponse } from './spotify.types';
+import type {
+  SpotifyTokenResponse,
+  SpotifyArtistRaw,
+  SpotifySearchResponse,
+} from './spotify.types';
 
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';

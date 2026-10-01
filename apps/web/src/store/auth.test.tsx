@@ -96,7 +96,17 @@ describe('AuthProvider login/logout', () => {
 
   it('login stores tokens in memory and populates the user', async () => {
     apiMock.onPost('/auth/login').reply(200, {
-      data: { user: { id: 'u1', email: 'ada@example.com', displayName: 'Ada', role: 'USER', avatarUrl: null }, accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: {
+        user: {
+          id: 'u1',
+          email: 'ada@example.com',
+          displayName: 'Ada',
+          role: 'USER',
+          avatarUrl: null,
+        },
+        accessToken: 'access-1',
+        csrfToken: 'csrf-1',
+      },
     });
 
     let auth: ReturnType<typeof useAuth> | undefined;
@@ -121,7 +131,17 @@ describe('AuthProvider login/logout', () => {
 
   it('logout clears in-memory tokens and user state', async () => {
     apiMock.onPost('/auth/login').reply(200, {
-      data: { user: { id: 'u1', email: 'ada@example.com', displayName: 'Ada', role: 'USER', avatarUrl: null }, accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: {
+        user: {
+          id: 'u1',
+          email: 'ada@example.com',
+          displayName: 'Ada',
+          role: 'USER',
+          avatarUrl: null,
+        },
+        accessToken: 'access-1',
+        csrfToken: 'csrf-1',
+      },
     });
     apiMock.onPost('/auth/logout').reply(204);
 

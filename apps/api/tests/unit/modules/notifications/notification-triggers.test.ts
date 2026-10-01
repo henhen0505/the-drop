@@ -72,7 +72,12 @@ describe('scanEventTomorrow', () => {
   it('creates a notification for a user with an active state on an event starting within 25 hours', async () => {
     useWorld({
       mainRows: [
-        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live', startsAt: new Date('2026-10-09T20:00:00Z') },
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Knock2 Live',
+          startsAt: new Date('2026-10-09T20:00:00Z'),
+        },
       ],
     });
 
@@ -109,7 +114,12 @@ describe('scanEventTomorrow', () => {
   it('skips a user who has turned the eventTomorrow preference off', async () => {
     useWorld({
       mainRows: [
-        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live', startsAt: new Date('2026-10-09T20:00:00Z') },
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Knock2 Live',
+          startsAt: new Date('2026-10-09T20:00:00Z'),
+        },
       ],
       prefsRows: [
         {
@@ -132,7 +142,12 @@ describe('scanEventTomorrow', () => {
   it('skips a candidate already notified for the same event on the same date', async () => {
     useWorld({
       mainRows: [
-        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live', startsAt: new Date('2026-10-09T20:00:00Z') },
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Knock2 Live',
+          startsAt: new Date('2026-10-09T20:00:00Z'),
+        },
       ],
       existingNotified: [{ userId: 'u1', entityId: 'ev1', eventDate: '2026-10-09' }],
     });
@@ -149,7 +164,12 @@ describe('scanEventTomorrow', () => {
     // dropped just because (userId, eventId) already has a notification on record.
     useWorld({
       mainRows: [
-        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live', startsAt: new Date('2026-10-20T20:00:00Z') },
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Knock2 Live',
+          startsAt: new Date('2026-10-20T20:00:00Z'),
+        },
       ],
       existingNotified: [{ userId: 'u1', entityId: 'ev1', eventDate: '2026-10-09' }],
     });

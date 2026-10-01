@@ -11,7 +11,11 @@ describe('listCandidatesSchema.query', () => {
   });
 
   it('accepts other match statuses, a cursor and a numeric limit string', () => {
-    const result = listCandidatesSchema.query.parse({ status: 'REJECTED', cursor: 'abc', limit: '20' });
+    const result = listCandidatesSchema.query.parse({
+      status: 'REJECTED',
+      cursor: 'abc',
+      limit: '20',
+    });
     expect(result).toEqual({ status: 'REJECTED', cursor: 'abc', limit: 20 });
   });
 

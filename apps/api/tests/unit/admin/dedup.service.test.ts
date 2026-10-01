@@ -84,7 +84,9 @@ describe('resolveCandidate', () => {
       reviewedBy: 'admin-1',
     });
 
-    expect(stepArg(updatesOf(ops, incomingEvents)[0]!, 'set')).toEqual({ matchedEventId: 'evt-cand' });
+    expect(stepArg(updatesOf(ops, incomingEvents)[0]!, 'set')).toEqual({
+      matchedEventId: 'evt-cand',
+    });
     expect(stepArg(updatesOf(ops, eventMatchCandidates)[0]!, 'set')).toMatchObject({
       status: 'MANUAL_MERGED',
       reviewedBy: 'admin-1',
@@ -106,7 +108,9 @@ describe('resolveCandidate', () => {
     expect(createCanonicalEvent).toHaveBeenCalledOnce();
     expect(mergeIntoEvent).not.toHaveBeenCalled();
     expect(result).toMatchObject({ status: 'REJECTED', resultEventId: 'evt-new' });
-    expect(stepArg(updatesOf(ops, incomingEvents)[0]!, 'set')).toEqual({ matchedEventId: 'evt-new' });
+    expect(stepArg(updatesOf(ops, incomingEvents)[0]!, 'set')).toEqual({
+      matchedEventId: 'evt-new',
+    });
     expect(stepArg(insertsInto(ops, adminAuditLog)[0]!, 'values')).toMatchObject({
       action: 'dedup_reject',
     });
@@ -114,23 +118,31 @@ describe('resolveCandidate', () => {
 
   it('404s for an unknown candidate', async () => {
     runInTransaction([[]]);
-    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 
   it('409s when the candidate was already resolved, without writing anything', async () => {
     const { ops } = runInTransaction([[pendingCandidate({ status: 'MANUAL_MERGED' })]]);
 
-    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(ConflictError);
+    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(
+      ConflictError,
+    );
     expect(mergeIntoEvent).not.toHaveBeenCalled();
     expect(ops.filter((op) => op.root !== 'select')).toHaveLength(0);
   });
 
   it('409s when the incoming record is gone or was never normalized', async () => {
     runInTransaction([[pendingCandidate({ incomingEventId: null })]]);
-    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(ConflictError);
+    await expect(resolveCandidate(CANDIDATE_ID, 'merge', 'admin-1')).rejects.toBeInstanceOf(
+      ConflictError,
+    );
 
     runInTransaction([[pendingCandidate()], [stagedIncoming({ normalizedData: null })]]);
-    await expect(resolveCandidate(CANDIDATE_ID, 'reject', 'admin-1')).rejects.toBeInstanceOf(ConflictError);
+    await expect(resolveCandidate(CANDIDATE_ID, 'reject', 'admin-1')).rejects.toBeInstanceOf(
+      ConflictError,
+    );
     expect(createCanonicalEvent).not.toHaveBeenCalled();
   });
 });
@@ -168,7 +180,10 @@ describe('listCandidates', () => {
   it('shapes rows per the API contract and pages with a cursor', async () => {
     vi.mocked(db.select)
       .mockReturnValueOnce(
-        fakeChain([row('mc-1', '2024-10-01T00:00:00Z'), row('mc-2', '2024-10-02T00:00:00Z')]) as never,
+        fakeChain([
+          row('mc-1', '2024-10-01T00:00:00Z'),
+          row('mc-2', '2024-10-02T00:00:00Z'),
+        ]) as never,
       )
       .mockReturnValueOnce(fakeChain([{ eventId: 'evt-cand', name: 'Knock2' }]) as never);
 
@@ -194,7 +209,10 @@ describe('listCandidates', () => {
       venueScore: 1,
       matchDetails: { reason: 'REVIEW_ONLY_MODE' },
     });
-    expect(decodeCursor(result.cursor!)).toEqual({ createdAt: '2024-10-01T00:00:00.000Z', id: 'mc-1' });
+    expect(decodeCursor(result.cursor!)).toEqual({
+      createdAt: '2024-10-01T00:00:00.000Z',
+      id: 'mc-1',
+    });
   });
 
   it('returns a null cursor on the last page and skips the artist query when empty', async () => {
@@ -205,6 +223,8 @@ describe('listCandidates', () => {
   });
 
   it('rejects a malformed cursor', async () => {
-    await expect(listCandidates({ cursor: 'not-a-cursor' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(listCandidates({ cursor: 'not-a-cursor' })).rejects.toMatchObject({
+      statusCode: 400,
+    });
   });
 });

@@ -79,8 +79,12 @@ describe('scoreVenue', () => {
   });
 
   it('uses trigram similarity of normalized names when IDs are unavailable', () => {
-    expect(scoreVenue(incomingEvent(), candidateEvent({ venueName: 'The Brooklyn Mirage' }))).toBe(1);
-    expect(scoreVenue(incomingEvent(), candidateEvent({ venueName: 'Elsewhere' }))).toBeLessThan(0.3);
+    expect(scoreVenue(incomingEvent(), candidateEvent({ venueName: 'The Brooklyn Mirage' }))).toBe(
+      1,
+    );
+    expect(scoreVenue(incomingEvent(), candidateEvent({ venueName: 'Elsewhere' }))).toBeLessThan(
+      0.3,
+    );
   });
 
   it('is 0 when either venue name is missing', () => {
@@ -114,7 +118,10 @@ describe('scoreArtists', () => {
   });
 
   it('is Jaccard similarity on normalized names', () => {
-    expect(scoreArtists(['A One', 'B Two', 'C Three'], ['B Two', 'C Three', 'D Four'])).toBeCloseTo(0.5, 10);
+    expect(scoreArtists(['A One', 'B Two', 'C Three'], ['B Two', 'C Three', 'D Four'])).toBeCloseTo(
+      0.5,
+      10,
+    );
     expect(scoreArtists(['A One', 'B Two'], ['B Two', 'C Three'])).toBeCloseTo(1 / 3, 10);
     expect(scoreArtists(['Skrillex'], ['Skrillex'])).toBe(1);
   });
@@ -134,14 +141,19 @@ describe('scoreTitle', () => {
     expect(scoreTitle(incomingEvent(), candidateEvent())).toBe(1);
 
     const spec = scoreTitle(
-      incomingEvent({ title: 'KNOCK2 -- The Brooklyn Mirage -- NYC', venueName: 'The Brooklyn Mirage' }),
+      incomingEvent({
+        title: 'KNOCK2 -- The Brooklyn Mirage -- NYC',
+        venueName: 'The Brooklyn Mirage',
+      }),
       candidateEvent(),
     );
     expect(spec).toBeCloseTo(7 / 11, 6);
   });
 
   it('is low for unrelated titles', () => {
-    expect(scoreTitle(incomingEvent({ title: 'Halloween Rave' }), candidateEvent())).toBeLessThan(0.2);
+    expect(scoreTitle(incomingEvent({ title: 'Halloween Rave' }), candidateEvent())).toBeLessThan(
+      0.2,
+    );
   });
 });
 
@@ -191,7 +203,12 @@ describe('scoreCandidates', () => {
 
   it('sorts by composite descending with a deterministic tie-break', () => {
     const results = scoreCandidates(incomingEvent(), [
-      candidateEvent({ eventId: 'b-poor', title: 'Other', venueName: 'Elsewhere', artistNames: ['Nobody'] }),
+      candidateEvent({
+        eventId: 'b-poor',
+        title: 'Other',
+        venueName: 'Elsewhere',
+        artistNames: ['Nobody'],
+      }),
       candidateEvent({ eventId: 'z-good' }),
       candidateEvent({ eventId: 'a-good' }),
     ]);

@@ -28,14 +28,10 @@ export default function MyRaves() {
   const [activeTab, setActiveTab] = useState<RaveTab>('all');
   const { states, upcoming } = TAB_QUERY[activeTab];
 
-  const {
-    data,
-    isLoading,
-    isError,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useMyRaves({ states, upcoming });
+  const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } = useMyRaves({
+    states,
+    upcoming,
+  });
   const { sentinelRef } = useInfiniteScroll({
     fetchNextPage,
     hasNextPage: hasNextPage ?? false,

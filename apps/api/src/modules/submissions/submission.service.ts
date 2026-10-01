@@ -67,7 +67,10 @@ async function tryAutoPublish(tx: DbTx, submission: SubmissionRow): Promise<bool
     });
     return true;
   } catch (err) {
-    logger.error({ err, submissionId: submission.id }, 'submission: auto-publish failed, left PENDING');
+    logger.error(
+      { err, submissionId: submission.id },
+      'submission: auto-publish failed, left PENDING',
+    );
     return false;
   }
 }
@@ -91,9 +94,16 @@ export async function createSubmission(
     const [pending] = await tx
       .select({ total: count() })
       .from(communitySubmissions)
-      .where(and(eq(communitySubmissions.submitterId, user.id), eq(communitySubmissions.status, 'PENDING')));
+      .where(
+        and(
+          eq(communitySubmissions.submitterId, user.id),
+          eq(communitySubmissions.status, 'PENDING'),
+        ),
+      );
     if ((pending?.total ?? 0) >= MAX_PENDING_SUBMISSIONS_PER_USER) {
-      throw new ConflictError('You have too many submissions awaiting review. Please wait for some to be reviewed.');
+      throw new ConflictError(
+        'You have too many submissions awaiting review. Please wait for some to be reviewed.',
+      );
     }
 
     const [row] = await tx
@@ -155,9 +165,7 @@ export async function listMySubmissions(
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   const cursor =
-    hasMore && last
-      ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
-      : null;
+    hasMore && last ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id }) : null;
 
   return { data: page.map(toSubmissionView), cursor };
 }

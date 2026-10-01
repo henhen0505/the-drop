@@ -126,7 +126,11 @@ const OTHER_ID = '44444444-4444-4444-8444-444444444444';
 const VENUE_ID = '22222222-2222-4222-8222-222222222222';
 
 function actingAs(role: 'USER' | 'PROMOTER' | 'ADMIN'): void {
-  vi.mocked(authService.verifyAccessToken).mockReturnValue({ sub: 'admin-1', email: 'a@test.com', role });
+  vi.mocked(authService.verifyAccessToken).mockReturnValue({
+    sub: 'admin-1',
+    email: 'a@test.com',
+    role,
+  });
 }
 
 const DETAIL = {
@@ -181,7 +185,9 @@ describe('GET /api/v1/admin/events', () => {
   });
 
   it('400s on an unknown status', async () => {
-    const res = await supertest(app).get('/api/v1/admin/events?status=GONE').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/admin/events?status=GONE')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(400);
   });
@@ -190,7 +196,9 @@ describe('GET /api/v1/admin/events', () => {
     expect((await supertest(app).get('/api/v1/admin/events')).status).toBe(401);
 
     actingAs('USER');
-    expect((await supertest(app).get('/api/v1/admin/events').set('Authorization', AUTH_HEADER)).status).toBe(403);
+    expect(
+      (await supertest(app).get('/api/v1/admin/events').set('Authorization', AUTH_HEADER)).status,
+    ).toBe(403);
     expect(adminEventService.listAdminEvents).not.toHaveBeenCalled();
   });
 });
@@ -215,7 +223,9 @@ describe('GET /api/v1/admin/events/:id', () => {
   });
 
   it('404s for an unknown event and 400s for a non-UUID id', async () => {
-    vi.mocked(adminEventService.getAdminEvent).mockRejectedValueOnce(new NotFoundError('Event not found'));
+    vi.mocked(adminEventService.getAdminEvent).mockRejectedValueOnce(
+      new NotFoundError('Event not found'),
+    );
 
     expect((await get()).status).toBe(404);
     expect((await get('not-a-uuid')).status).toBe(400);
@@ -279,7 +289,9 @@ describe('POST /api/v1/admin/events', () => {
   });
 
   it('surfaces a reference the service could not find as a 400', async () => {
-    vi.mocked(adminEventService.createAdminEvent).mockRejectedValueOnce(new ValidationError('Unknown artist IDs'));
+    vi.mocked(adminEventService.createAdminEvent).mockRejectedValueOnce(
+      new ValidationError('Unknown artist IDs'),
+    );
 
     const res = await send({ title: 'x', startsAt: '2026-10-17T22:00:00Z', artistIds: [OTHER_ID] });
 
@@ -302,7 +314,10 @@ describe('PATCH /api/v1/admin/events/:id', () => {
   });
 
   const patch = (payload: Record<string, unknown>, id = EVENT_ID) =>
-    supertest(app).patch(`/api/v1/admin/events/${id}`).set('Authorization', AUTH_HEADER).send(payload);
+    supertest(app)
+      .patch(`/api/v1/admin/events/${id}`)
+      .set('Authorization', AUTH_HEADER)
+      .send(payload);
 
   it('updates the event and returns the new detail', async () => {
     const res = await patch({ title: 'New title', description: null, status: 'CANCELLED' });
@@ -329,7 +344,9 @@ describe('PATCH /api/v1/admin/events/:id', () => {
   });
 
   it('404s for an unknown event', async () => {
-    vi.mocked(adminEventService.updateAdminEvent).mockRejectedValueOnce(new NotFoundError('Event not found'));
+    vi.mocked(adminEventService.updateAdminEvent).mockRejectedValueOnce(
+      new NotFoundError('Event not found'),
+    );
 
     expect((await patch({ title: 'x' })).status).toBe(404);
   });
@@ -347,7 +364,8 @@ describe('DELETE /api/v1/admin/events/:id', () => {
     actingAs('ADMIN');
   });
 
-  const remove = (id = EVENT_ID) => supertest(app).delete(`/api/v1/admin/events/${id}`).set('Authorization', AUTH_HEADER);
+  const remove = (id = EVENT_ID) =>
+    supertest(app).delete(`/api/v1/admin/events/${id}`).set('Authorization', AUTH_HEADER);
 
   it('returns 204 with no body', async () => {
     vi.mocked(adminEventService.deleteAdminEvent).mockResolvedValue();
@@ -360,7 +378,9 @@ describe('DELETE /api/v1/admin/events/:id', () => {
   });
 
   it('404s for an unknown event and 400s for a non-UUID id', async () => {
-    vi.mocked(adminEventService.deleteAdminEvent).mockRejectedValueOnce(new NotFoundError('Event not found'));
+    vi.mocked(adminEventService.deleteAdminEvent).mockRejectedValueOnce(
+      new NotFoundError('Event not found'),
+    );
 
     expect((await remove()).status).toBe(404);
     expect((await remove('not-a-uuid')).status).toBe(400);
@@ -383,7 +403,10 @@ describe('POST /api/v1/admin/events/merge', () => {
   });
 
   const merge = (payload: Record<string, unknown>) =>
-    supertest(app).post('/api/v1/admin/events/merge').set('Authorization', AUTH_HEADER).send(payload);
+    supertest(app)
+      .post('/api/v1/admin/events/merge')
+      .set('Authorization', AUTH_HEADER)
+      .send(payload);
 
   it('merges two events and returns the kept event, without being mistaken for event creation', async () => {
     const res = await merge({
@@ -416,7 +439,9 @@ describe('POST /api/v1/admin/events/merge', () => {
   });
 
   it('404s when an event does not exist', async () => {
-    vi.mocked(eventMergeService.mergeEvents).mockRejectedValueOnce(new NotFoundError('Event to merge was not found'));
+    vi.mocked(eventMergeService.mergeEvents).mockRejectedValueOnce(
+      new NotFoundError('Event to merge was not found'),
+    );
 
     expect((await merge({ keepEventId: EVENT_ID, mergeEventId: OTHER_ID })).status).toBe(404);
   });

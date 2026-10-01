@@ -480,13 +480,8 @@ export async function listEvents(opts: ListEventsOptions): Promise<ListEventsRes
   return { data, cursor };
 }
 
-export async function getEvent(
-  idOrSlug: string,
-  userId?: string,
-): Promise<EventDetail> {
-  const lookup = UUID_REGEX.test(idOrSlug)
-    ? eq(events.id, idOrSlug)
-    : eq(events.slug, idOrSlug);
+export async function getEvent(idOrSlug: string, userId?: string): Promise<EventDetail> {
+  const lookup = UUID_REGEX.test(idOrSlug) ? eq(events.id, idOrSlug) : eq(events.slug, idOrSlug);
   const condition = and(lookup, ne(events.status, 'DRAFT'));
 
   const [row] = await db
@@ -650,11 +645,7 @@ export async function getEventsByVenue(
     ? eq(venues.id, venueIdOrSlug)
     : eq(venues.slug, venueIdOrSlug);
 
-  const [venue] = await db
-    .select({ id: venues.id })
-    .from(venues)
-    .where(venueCondition)
-    .limit(1);
+  const [venue] = await db.select({ id: venues.id }).from(venues).where(venueCondition).limit(1);
 
   if (!venue) {
     throw new NotFoundError('Venue not found');

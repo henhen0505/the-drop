@@ -61,7 +61,11 @@ describe('findCandidates', () => {
       artistNames: ['Knock2', 'Fred again..'],
       sourceTypes: ['TICKETMASTER'],
     });
-    expect(result[1]).toMatchObject({ eventId: 'evt-2', artistNames: [], sourceTypes: ['SEATGEEK'] });
+    expect(result[1]).toMatchObject({
+      eventId: 'evt-2',
+      artistNames: [],
+      sourceTypes: ['SEATGEEK'],
+    });
     expect(ops).toHaveLength(3);
   });
 });

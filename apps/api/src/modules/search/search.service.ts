@@ -137,9 +137,10 @@ async function searchEvents(q: string, limit: number): Promise<SearchEventResult
     title: row.title,
     slug: row.slug,
     startsAt: row.startsAt,
-    venue: row.venueName !== null && row.venueCity !== null
-      ? { name: row.venueName, city: row.venueCity }
-      : null,
+    venue:
+      row.venueName !== null && row.venueCity !== null
+        ? { name: row.venueName, city: row.venueCity }
+        : null,
     rank: row.rank,
   }));
 }
@@ -215,7 +216,10 @@ interface AutocompleteVenueCandidate {
   similarity: number;
 }
 
-async function autocompleteArtists(q: string, limit: number): Promise<AutocompleteArtistCandidate[]> {
+async function autocompleteArtists(
+  q: string,
+  limit: number,
+): Promise<AutocompleteArtistCandidate[]> {
   const similarity = sql<number>`similarity(${artists.name}, ${q})`;
 
   return db

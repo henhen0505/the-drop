@@ -19,7 +19,8 @@ function useFakeDb(results: unknown[]): void {
   ops = fake.ops;
   const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
   for (const method of ['select', 'update'] as const) {
-    vi.mocked(db[method]).mockImplementation(((...args: unknown[]) => target[method]?.(...args)) as never);
+    vi.mocked(db[method]).mockImplementation(((...args: unknown[]) =>
+      target[method]?.(...args)) as never);
   }
 }
 
@@ -71,7 +72,10 @@ describe('updateProfile coordinate resolution', () => {
 
     await updateProfile(USER_ID, { preferredCity: 'las vegas', preferredState: 'nv' });
 
-    expect(updatedColumns()).toMatchObject({ preferredLatitude: 36.1699, preferredLongitude: -115.1398 });
+    expect(updatedColumns()).toMatchObject({
+      preferredLatitude: 36.1699,
+      preferredLongitude: -115.1398,
+    });
   });
 
   it('sets both columns to null (not skipped, not an error) when the city is not in the dataset', async () => {
@@ -91,7 +95,10 @@ describe('updateProfile coordinate resolution', () => {
 
     await updateProfile(USER_ID, { preferredCity: 'Denver' });
 
-    expect(updatedColumns()).toMatchObject({ preferredLatitude: 39.7392, preferredLongitude: -104.9903 });
+    expect(updatedColumns()).toMatchObject({
+      preferredLatitude: 39.7392,
+      preferredLongitude: -104.9903,
+    });
   });
 
   it('uses the stored city when only the state is updated', async () => {
@@ -99,7 +106,10 @@ describe('updateProfile coordinate resolution', () => {
 
     await updateProfile(USER_ID, { preferredState: 'CO' });
 
-    expect(updatedColumns()).toMatchObject({ preferredLatitude: 39.7392, preferredLongitude: -104.9903 });
+    expect(updatedColumns()).toMatchObject({
+      preferredLatitude: 39.7392,
+      preferredLongitude: -104.9903,
+    });
   });
 
   it('clears stale coordinates when the city becomes unresolvable because the state changed', async () => {
@@ -137,19 +147,29 @@ describe('updateProfile coordinate resolution', () => {
   it('404s without updating when the user does not exist', async () => {
     useFakeDb([[]]);
 
-    await expect(updateProfile(USER_ID, { preferredCity: 'Denver', preferredState: 'CO' })).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
+    await expect(
+      updateProfile(USER_ID, { preferredCity: 'Denver', preferredState: 'CO' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
     expect(db.update).not.toHaveBeenCalled();
   });
 
   it('does not expose the coordinates in the returned profile', async () => {
     useFakeDb([
       [{ preferredCity: null, preferredState: null }],
-      [userRow({ preferredCity: 'Brooklyn', preferredState: 'NY', preferredLatitude: 40.6782, preferredLongitude: -73.9442 })],
+      [
+        userRow({
+          preferredCity: 'Brooklyn',
+          preferredState: 'NY',
+          preferredLatitude: 40.6782,
+          preferredLongitude: -73.9442,
+        }),
+      ],
     ]);
 
-    const profile = await updateProfile(USER_ID, { preferredCity: 'Brooklyn', preferredState: 'NY' });
+    const profile = await updateProfile(USER_ID, {
+      preferredCity: 'Brooklyn',
+      preferredState: 'NY',
+    });
 
     expect(profile).not.toHaveProperty('preferredLatitude');
     expect(profile).not.toHaveProperty('preferredLongitude');

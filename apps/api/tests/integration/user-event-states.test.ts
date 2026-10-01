@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -149,7 +151,9 @@ describe('PUT /api/v1/events/:id/state', () => {
   });
 
   it('requires authentication', async () => {
-    const res = await supertest(app).put(`/api/v1/events/${EVENT_ID}/state`).send({ state: 'GOING' });
+    const res = await supertest(app)
+      .put(`/api/v1/events/${EVENT_ID}/state`)
+      .send({ state: 'GOING' });
 
     expect(res.status).toBe(401);
     expect(stateService.setEventState).not.toHaveBeenCalled();
@@ -259,7 +263,9 @@ describe('GET /api/v1/users/me/raves', () => {
   it('returns the dashboard, defaulting to upcoming events with no state filter', async () => {
     vi.mocked(stateService.listMyRaves).mockResolvedValue(SAMPLE);
 
-    const res = await supertest(app).get('/api/v1/users/me/raves').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/users/me/raves')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(1);

@@ -103,7 +103,9 @@ function decodeArtistCursor(cursor: string): ArtistCursor {
 }
 
 /** Fetches genres for a batch of artist IDs in a single query. */
-async function fetchGenresForArtists(artistIds: string[]): Promise<Map<string, ArtistGenreDetail[]>> {
+async function fetchGenresForArtists(
+  artistIds: string[],
+): Promise<Map<string, ArtistGenreDetail[]>> {
   const genresByArtist = new Map<string, ArtistGenreDetail[]>();
   if (artistIds.length === 0) {
     return genresByArtist;
@@ -153,9 +155,7 @@ export async function listArtists(opts: ListArtistsOptions): Promise<ListArtists
     );
   }
   if (cursorData) {
-    conditions.push(
-      sql`(${artists.name}, ${artists.id}) > (${cursorData.name}, ${cursorData.id})`,
-    );
+    conditions.push(sql`(${artists.name}, ${artists.id}) > (${cursorData.name}, ${cursorData.id})`);
   }
 
   const followJoinCondition = opts.userId
@@ -272,10 +272,7 @@ export async function getArtist(idOrSlug: string, userId?: string): Promise<Arti
 export async function followArtist(userId: string, artistId: string): Promise<FollowArtistResult> {
   try {
     const followedAt = await db.transaction(async (tx) => {
-      const [follow] = await tx
-        .insert(userArtistFollows)
-        .values({ userId, artistId })
-        .returning();
+      const [follow] = await tx.insert(userArtistFollows).values({ userId, artistId }).returning();
       if (!follow) {
         throw new Error('Failed to create artist follow');
       }
@@ -324,9 +321,7 @@ export async function getFollowedArtists(
 
   const conditions = [eq(userArtistFollows.userId, userId)];
   if (cursorData) {
-    conditions.push(
-      sql`(${artists.name}, ${artists.id}) > (${cursorData.name}, ${cursorData.id})`,
-    );
+    conditions.push(sql`(${artists.name}, ${artists.id}) > (${cursorData.name}, ${cursorData.id})`);
   }
 
   const rows = await db

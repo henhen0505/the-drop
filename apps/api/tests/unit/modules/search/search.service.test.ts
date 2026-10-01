@@ -68,7 +68,15 @@ describe('search', () => {
         },
       ],
       [{ id: 'a1', name: 'Knock2', slug: 'knock2', imageUrl: null, rank: 0.88 }],
-      [{ id: 'v1', name: 'Knockdown Center', slug: 'knockdown-center', city: 'Queens', rank: 0.72 }],
+      [
+        {
+          id: 'v1',
+          name: 'Knockdown Center',
+          slug: 'knockdown-center',
+          city: 'Queens',
+          rank: 0.72,
+        },
+      ],
     ]);
 
     const result = await search({ q: 'knock2', types: ['event', 'artist', 'venue'], limit: 20 });
@@ -293,8 +301,22 @@ describe('autocomplete', () => {
       [],
       [],
       [
-        { id: 'v1', name: 'Knockdown Center', slug: 'knockdown-center', city: 'Queens', state: 'NY', similarity: 0.72 },
-        { id: 'v2', name: 'Warehouse X', slug: 'warehouse-x', city: 'Detroit', state: null, similarity: 0.4 },
+        {
+          id: 'v1',
+          name: 'Knockdown Center',
+          slug: 'knockdown-center',
+          city: 'Queens',
+          state: 'NY',
+          similarity: 0.72,
+        },
+        {
+          id: 'v2',
+          name: 'Warehouse X',
+          slug: 'warehouse-x',
+          city: 'Detroit',
+          state: null,
+          similarity: 0.4,
+        },
       ],
     ]);
 

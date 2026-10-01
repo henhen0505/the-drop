@@ -102,18 +102,21 @@ export function installFakeDb(
   const target = tx as unknown as Record<string, (...args: unknown[]) => unknown>;
 
   for (const method of ['select', 'insert', 'update', 'delete', 'execute']) {
-    const fn = db[method] as { mockImplementation?: (impl: (...args: unknown[]) => unknown) => void } | undefined;
+    const fn = db[method] as
+      { mockImplementation?: (impl: (...args: unknown[]) => unknown) => void } | undefined;
     fn?.mockImplementation?.((...args: unknown[]) => target[method]?.(...args));
   }
   const transaction = db.transaction as
-    | { mockImplementation?: (impl: (cb: (t: unknown) => unknown) => unknown) => void }
-    | undefined;
+    { mockImplementation?: (impl: (cb: (t: unknown) => unknown) => unknown) => void } | undefined;
   transaction?.mockImplementation?.((cb) => cb(tx));
 
   return { tx, ops: fake.ops };
 }
 
-export function whereOf(op: RecordedOp | undefined, dialect: { sqlToQuery: (q: never) => { sql: string; params: unknown[] } }): { sql: string; params: unknown[] } {
+export function whereOf(
+  op: RecordedOp | undefined,
+  dialect: { sqlToQuery: (q: never) => { sql: string; params: unknown[] } },
+): { sql: string; params: unknown[] } {
   const args = op?.steps.find((s) => s.name === 'where')?.args ?? [];
   const parts = args.map((arg) => dialect.sqlToQuery(arg as never));
   return { sql: parts.map((p) => p.sql).join(', '), params: parts.flatMap((p) => p.params) };
@@ -121,12 +124,12 @@ export function whereOf(op: RecordedOp | undefined, dialect: { sqlToQuery: (q: n
 
 /** The table an op reads from or writes to (select -> from(), insert/update/delete -> the table argument). */
 export function tableOf(op: RecordedOp): unknown {
-  if (op.root === "select") return op.steps.find((s) => s.name === "from")?.args[0];
+  if (op.root === 'select') return op.steps.find((s) => s.name === 'from')?.args[0];
   return op.steps[0]?.args[0];
 }
 
 /** The keys of a select({...}) projection, to tell apart two selects from the same table. */
 export function selectedKeys(op: RecordedOp): string[] {
   const projection = op.steps[0]?.args[0];
-  return projection && typeof projection === "object" ? Object.keys(projection as object) : [];
+  return projection && typeof projection === 'object' ? Object.keys(projection as object) : [];
 }

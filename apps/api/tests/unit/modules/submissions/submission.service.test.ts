@@ -93,7 +93,10 @@ describe('createSubmission', () => {
   it('stores a submission as PENDING and returns the contract shape', async () => {
     useDb([[{ total: 0 }], [row()]]);
 
-    const result = await createSubmission(USER, input({ description: 'All night.', ageRestriction: '21+' }));
+    const result = await createSubmission(
+      USER,
+      input({ description: 'All night.', ageRestriction: '21+' }),
+    );
 
     expect(result).toEqual({ id: SUBMISSION_ID, status: 'PENDING', createdAt: CREATED_AT });
     const [insert] = insertsInto(ops, communitySubmissions);
@@ -117,9 +120,9 @@ describe('createSubmission', () => {
   it('rejects a venueId that does not exist without writing anything', async () => {
     useDb([[]]);
 
-    await expect(createSubmission(USER, input({ venueId: VENUE_ID, venueNameRaw: undefined }))).rejects.toBeInstanceOf(
-      ValidationError,
-    );
+    await expect(
+      createSubmission(USER, input({ venueId: VENUE_ID, venueNameRaw: undefined })),
+    ).rejects.toBeInstanceOf(ValidationError);
     expect(insertsInto(ops, communitySubmissions)).toHaveLength(0);
   });
 
@@ -155,7 +158,7 @@ describe('createSubmission', () => {
       expect(convertSubmission).not.toHaveBeenCalled();
     });
 
-    it('leaves a promoter\'s submission PENDING until enough of their earlier ones were admin-approved', async () => {
+    it("leaves a promoter's submission PENDING until enough of their earlier ones were admin-approved", async () => {
       useDb([[{ total: 0 }], [row({ submitterId: PROMOTER.id })], [{ reviewed: 2 }]]);
 
       const result = await createSubmission(PROMOTER, input());
@@ -174,7 +177,7 @@ describe('createSubmission', () => {
       expect(vetting.params).toEqual(expect.arrayContaining([PROMOTER.id, 'APPROVED', 'MERGED']));
     });
 
-    it('publishes a vetted promoter\'s submission at once through the dedup pipeline', async () => {
+    it("publishes a vetted promoter's submission at once through the dedup pipeline", async () => {
       vi.mocked(convertSubmission).mockResolvedValue({} as never);
       useDb([[{ total: 0 }], [row({ submitterId: PROMOTER.id })], [{ reviewed: 3 }], []]);
 
@@ -183,7 +186,10 @@ describe('createSubmission', () => {
       expect(result).toEqual({ id: SUBMISSION_ID, status: 'APPROVED', createdAt: CREATED_AT });
       expect(convertSubmission).toHaveBeenCalledOnce();
       const [update] = updatesOf(ops, communitySubmissions);
-      expect(stepArg(update!, 'set')).toMatchObject({ status: 'APPROVED', reviewNotes: AUTO_PUBLISH_NOTE });
+      expect(stepArg(update!, 'set')).toMatchObject({
+        status: 'APPROVED',
+        reviewNotes: AUTO_PUBLISH_NOTE,
+      });
       expect((stepArg(update!, 'set') as { reviewedBy?: unknown }).reviewedBy).toBeUndefined();
     });
 
@@ -215,7 +221,7 @@ describe('listMySubmissions', () => {
     vi.clearAllMocks();
   });
 
-  it('lists only the user\'s own submissions, newest first, without the reviewer identity', async () => {
+  it("lists only the user's own submissions, newest first, without the reviewer identity", async () => {
     useDb([[row({ reviewedBy: 'admin-9', reviewNotes: 'Looks good' })]]);
 
     const result = await listMySubmissions('user-1', {});
@@ -224,7 +230,11 @@ describe('listMySubmissions', () => {
     expect(where.sql).toContain('"community_submissions"."submitter_id" =');
     expect(where.params).toEqual(['user-1']);
     expect(result.data).toHaveLength(1);
-    expect(result.data[0]).toMatchObject({ id: SUBMISSION_ID, status: 'PENDING', reviewNotes: 'Looks good' });
+    expect(result.data[0]).toMatchObject({
+      id: SUBMISSION_ID,
+      status: 'PENDING',
+      reviewNotes: 'Looks good',
+    });
     expect(result.data[0]).not.toHaveProperty('reviewedBy');
     expect(result.data[0]).not.toHaveProperty('submitterId');
     expect(result.cursor).toBeNull();
@@ -242,14 +252,20 @@ describe('listMySubmissions', () => {
     useDb([
       [
         row({ id: SUBMISSION_ID, createdAt: new Date('2026-09-20T12:00:00Z') }),
-        row({ id: '99999999-9999-4999-8999-999999999999', createdAt: new Date('2026-09-19T12:00:00Z') }),
+        row({
+          id: '99999999-9999-4999-8999-999999999999',
+          createdAt: new Date('2026-09-19T12:00:00Z'),
+        }),
       ],
     ]);
 
     const result = await listMySubmissions('user-1', { limit: 1 });
 
     expect(result.data).toHaveLength(1);
-    expect(decodeCursor(result.cursor!)).toEqual({ createdAt: '2026-09-20T12:00:00.000Z', id: SUBMISSION_ID });
+    expect(decodeCursor(result.cursor!)).toEqual({
+      createdAt: '2026-09-20T12:00:00.000Z',
+      id: SUBMISSION_ID,
+    });
     expect(stepArg(ops[0]!, 'limit')).toBe(2);
   });
 
@@ -261,14 +277,20 @@ describe('listMySubmissions', () => {
     });
 
     const where = whereOf(ops[0], dialect);
-    expect(where.sql).toContain('("community_submissions"."created_at", "community_submissions"."id") < (');
-    expect(where.params).toEqual(expect.arrayContaining(['2026-09-20T12:00:00.000Z', SUBMISSION_ID]));
+    expect(where.sql).toContain(
+      '("community_submissions"."created_at", "community_submissions"."id") < (',
+    );
+    expect(where.params).toEqual(
+      expect.arrayContaining(['2026-09-20T12:00:00.000Z', SUBMISSION_ID]),
+    );
   });
 
   it('rejects a malformed cursor before querying', async () => {
     useDb([[]]);
 
-    await expect(listMySubmissions('user-1', { cursor: 'bogus' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(listMySubmissions('user-1', { cursor: 'bogus' })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 });

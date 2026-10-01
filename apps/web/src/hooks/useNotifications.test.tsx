@@ -35,7 +35,9 @@ describe('useNotifications', () => {
   }
 
   it('reads unreadCount from the non-standard envelope without dropping it', async () => {
-    apiMock.onGet('/notifications').reply(200, { data: [notification], cursor: null, unreadCount: 3 });
+    apiMock
+      .onGet('/notifications')
+      .reply(200, { data: [notification], cursor: null, unreadCount: 3 });
 
     const { result } = renderHook(() => useNotifications(), { wrapper });
 

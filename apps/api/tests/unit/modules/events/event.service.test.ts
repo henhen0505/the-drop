@@ -267,12 +267,7 @@ describe('listEvents', () => {
   });
 
   it('emits a price cursor carrying the sentinel for a NULL price', async () => {
-    queueSelects([
-      [eventRow({ minPriceCents: null }), eventRow({ id: UUID_2 })],
-      [],
-      [],
-      [],
-    ]);
+    queueSelects([[eventRow({ minPriceCents: null }), eventRow({ id: UUID_2 })], [], [], []]);
 
     const result = await listEvents({ sort: 'price', limit: 1 });
 

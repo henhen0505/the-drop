@@ -18,19 +18,32 @@ function formatDate(value: string | null): string {
 
 export default function AdminSyncStatus() {
   const { data: statuses, isLoading, isError } = useSyncStatus();
-  const { mutate: triggerSync, isPending, isSuccess, error, data: triggerResult } = useTriggerSync();
+  const {
+    mutate: triggerSync,
+    isPending,
+    isSuccess,
+    error,
+    data: triggerResult,
+  } = useTriggerSync();
   const [expandedError, setExpandedError] = useState<string | null>(null);
 
   return (
     <div className={styles.page}>
       <div className={styles.header}>
         <h1 className={styles.title}>Sync Status</h1>
-        <button type="button" className={styles.triggerButton} onClick={() => triggerSync()} disabled={isPending}>
+        <button
+          type="button"
+          className={styles.triggerButton}
+          onClick={() => triggerSync()}
+          disabled={isPending}
+        >
           {isPending ? 'Triggering...' : 'Trigger Sync'}
         </button>
       </div>
 
-      {isPending && <p className={styles.status}>Sync job triggered, running in the background...</p>}
+      {isPending && (
+        <p className={styles.status}>Sync job triggered, running in the background...</p>
+      )}
       {isSuccess && triggerResult && <p className={styles.status}>{triggerResult.message}</p>}
       {error && (
         <p className={styles.error}>
@@ -69,7 +82,9 @@ export default function AdminSyncStatus() {
                         type="button"
                         className={styles.errorToggle}
                         onClick={() =>
-                          setExpandedError((prev) => (prev === sync.sourceType ? null : sync.sourceType))
+                          setExpandedError((prev) =>
+                            prev === sync.sourceType ? null : sync.sourceType,
+                          )
                         }
                       >
                         {expandedError === sync.sourceType

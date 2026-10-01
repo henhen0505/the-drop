@@ -127,9 +127,7 @@ export interface IngestResult {
   genresLinked: number;
 }
 
-export async function ingestBySpotifyId(
-  spotifyId: string,
-): Promise<IngestResult> {
+export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult> {
   if (!isSpotifyConfigured()) {
     throw new NotImplementedError('Spotify is not configured');
   }
@@ -220,10 +218,7 @@ export async function ingestBySpotifyId(
   };
 }
 
-export async function searchAndIngest(
-  query: string,
-  limit = 5,
-): Promise<IngestResult[]> {
+export async function searchAndIngest(query: string, limit = 5): Promise<IngestResult[]> {
   if (!isSpotifyConfigured()) {
     throw new NotImplementedError('Spotify is not configured');
   }

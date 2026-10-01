@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SpotifyArtistRaw, SpotifySearchResponse, SpotifyTokenResponse } from '../../../../src/integrations/spotify/spotify.types';
+import type {
+  SpotifyArtistRaw,
+  SpotifySearchResponse,
+  SpotifyTokenResponse,
+} from '../../../../src/integrations/spotify/spotify.types';
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {

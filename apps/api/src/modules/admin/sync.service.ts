@@ -36,7 +36,10 @@ export interface SyncResult {
 // it. Accepted for MVP -- the dedup pipeline's external-ID fast path (processor.ts) converges
 // duplicate PENDING rows for the same externalId onto one canonical event, so the race produces
 // redundant processing, not duplicate events.
-async function stageEvent(externalId: string | undefined, rawData: unknown): Promise<'staged' | 'skipped'> {
+async function stageEvent(
+  externalId: string | undefined,
+  rawData: unknown,
+): Promise<'staged' | 'skipped'> {
   if (externalId) {
     const [existingPending] = await db
       .select({ id: incomingEvents.id })
@@ -64,7 +67,12 @@ async function stageEvent(externalId: string | undefined, rawData: unknown): Pro
 async function recordSuccess(eventsSynced: number): Promise<void> {
   await db
     .insert(syncStatus)
-    .values({ sourceType: 'TICKETMASTER', lastSuccessAt: new Date(), eventsSynced, lastError: null })
+    .values({
+      sourceType: 'TICKETMASTER',
+      lastSuccessAt: new Date(),
+      eventsSynced,
+      lastError: null,
+    })
     .onConflictDoUpdate({
       target: syncStatus.sourceType,
       set: { lastSuccessAt: new Date(), eventsSynced, lastError: null, updatedAt: new Date() },
@@ -88,7 +96,12 @@ async function recordFailure(message: string): Promise<void> {
  * the caller's own error handling still sees it.
  */
 export async function syncTicketmaster(): Promise<SyncResult> {
-  const result: SyncResult = { eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 0 };
+  const result: SyncResult = {
+    eventsStaged: 0,
+    eventsProcessed: 0,
+    eventsFailed: 0,
+    eventsSkipped: 0,
+  };
 
   try {
     const now = new Date();

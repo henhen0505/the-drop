@@ -1,5 +1,9 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { AdminSubmissionView, ReviewedSubmission, ReviewSubmissionInput } from '@the-drop/types';
+import type {
+  AdminSubmissionView,
+  ReviewedSubmission,
+  ReviewSubmissionInput,
+} from '@the-drop/types';
 import { api } from '../../services/api';
 
 export interface UseAdminSubmissionsOptions {

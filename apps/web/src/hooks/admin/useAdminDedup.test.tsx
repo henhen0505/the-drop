@@ -25,7 +25,13 @@ describe('useResolveCandidate', () => {
 
   it('sends action=merge in the PATCH body', async () => {
     apiMock.onPatch('/admin/dedup/candidates/c1').reply(200, {
-      data: { id: 'c1', status: 'MANUAL_MERGED', resultEventId: 'e1', reviewedBy: 'admin-1', reviewedAt: '2026-01-01T00:00:00.000Z' },
+      data: {
+        id: 'c1',
+        status: 'MANUAL_MERGED',
+        resultEventId: 'e1',
+        reviewedBy: 'admin-1',
+        reviewedAt: '2026-01-01T00:00:00.000Z',
+      },
     });
 
     const { result } = renderHook(() => useResolveCandidate(), { wrapper });
@@ -41,7 +47,13 @@ describe('useResolveCandidate', () => {
 
   it('sends action=reject in the PATCH body', async () => {
     apiMock.onPatch('/admin/dedup/candidates/c2').reply(200, {
-      data: { id: 'c2', status: 'REJECTED', resultEventId: 'e2', reviewedBy: 'admin-1', reviewedAt: '2026-01-01T00:00:00.000Z' },
+      data: {
+        id: 'c2',
+        status: 'REJECTED',
+        resultEventId: 'e2',
+        reviewedBy: 'admin-1',
+        reviewedAt: '2026-01-01T00:00:00.000Z',
+      },
     });
 
     const { result } = renderHook(() => useResolveCandidate(), { wrapper });

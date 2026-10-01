@@ -29,7 +29,12 @@ describe('logAdminAction', () => {
   it('stores null details when there are none', async () => {
     const { tx, ops } = createFakeTx();
 
-    await logAdminAction(tx, { adminId: 'admin-1', action: 'x', targetType: 'event', targetId: 'evt-1' });
+    await logAdminAction(tx, {
+      adminId: 'admin-1',
+      action: 'x',
+      targetType: 'event',
+      targetId: 'evt-1',
+    });
 
     expect(stepArg(insertsInto(ops, adminAuditLog)[0]!, 'values')).toMatchObject({ details: null });
   });

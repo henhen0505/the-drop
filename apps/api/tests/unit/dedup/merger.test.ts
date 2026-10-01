@@ -33,7 +33,11 @@ function incomingEvent(overrides: Partial<NormalizedEvent> = {}): NormalizedEven
   };
 }
 
-const TM_SOURCE = { sourceType: 'TICKETMASTER' as const, externalId: 'tm-1', rawData: { id: 'tm-1' } };
+const TM_SOURCE = {
+  sourceType: 'TICKETMASTER' as const,
+  externalId: 'tm-1',
+  rawData: { id: 'tm-1' },
+};
 
 function hasStep(op: RecordedOp, name: string): boolean {
   return op.steps.some((step) => step.name === name);
@@ -73,7 +77,9 @@ describe('createCanonicalEvent', () => {
       priceMinCents: 4500,
       sourceType: 'TICKETMASTER',
     });
-    expect(ops.some((op) => op.root === 'delete' && op.steps[0]?.args[0] === ticketLinks)).toBe(true);
+    expect(ops.some((op) => op.root === 'delete' && op.steps[0]?.args[0] === ticketLinks)).toBe(
+      true,
+    );
     expect(updatesOf(ops, events)).toHaveLength(1);
 
     expect(vi.mocked(linkArtistsToEvent).mock.calls[0]?.[0]).toBe(tx);
@@ -158,7 +164,11 @@ describe('mergeIntoEvent', () => {
     await mergeIntoEvent(
       tx,
       'evt-1',
-      incomingEvent({ title: 'KNOCK2 -- NYC', externalId: 'sg-1', ticketUrl: 'https://seatgeek.com/x' }),
+      incomingEvent({
+        title: 'KNOCK2 -- NYC',
+        externalId: 'sg-1',
+        ticketUrl: 'https://seatgeek.com/x',
+      }),
       SG_SOURCE,
       'v-1',
     );
@@ -174,7 +184,7 @@ describe('mergeIntoEvent', () => {
     expect(set.lastVerifiedAt).toBeInstanceOf(Date);
   });
 
-  it('upserts the source record and external ID, adds artists, and replaces only this source\'s links', async () => {
+  it("upserts the source record and external ID, adds artists, and replaces only this source's links", async () => {
     const { tx, ops } = createFakeTx([[existingRow]]);
 
     await mergeIntoEvent(
@@ -236,9 +246,16 @@ describe('age restriction (a curated field only community submissions provide)',
   it('is stored on a newly created event', async () => {
     const { tx, ops } = createFakeTx([[], [{ id: 'evt-new' }]]);
 
-    await createCanonicalEvent(tx, incomingEvent({ ageRestriction: '21+' }), COMMUNITY_SOURCE, null);
+    await createCanonicalEvent(
+      tx,
+      incomingEvent({ ageRestriction: '21+' }),
+      COMMUNITY_SOURCE,
+      null,
+    );
 
-    expect(stepArg(insertsInto(ops, events)[0]!, 'values')).toMatchObject({ ageRestriction: '21+' });
+    expect(stepArg(insertsInto(ops, events)[0]!, 'values')).toMatchObject({
+      ageRestriction: '21+',
+    });
   });
 
   it('is null on a new event when the source gave none', async () => {
@@ -252,7 +269,13 @@ describe('age restriction (a curated field only community submissions provide)',
   it('fills an existing event that has none', async () => {
     const { tx, ops } = createFakeTx([[baseRow]]);
 
-    await mergeIntoEvent(tx, 'evt-1', incomingEvent({ ageRestriction: '21+' }), COMMUNITY_SOURCE, null);
+    await mergeIntoEvent(
+      tx,
+      'evt-1',
+      incomingEvent({ ageRestriction: '21+' }),
+      COMMUNITY_SOURCE,
+      null,
+    );
 
     expect(stepArg(updatesOf(ops, events)[0]!, 'set')).toMatchObject({ ageRestriction: '21+' });
   });
@@ -260,7 +283,13 @@ describe('age restriction (a curated field only community submissions provide)',
   it('never overwrites one an event already has', async () => {
     const { tx, ops } = createFakeTx([[{ ...baseRow, ageRestriction: '18+' }]]);
 
-    await mergeIntoEvent(tx, 'evt-1', incomingEvent({ ageRestriction: '21+' }), COMMUNITY_SOURCE, null);
+    await mergeIntoEvent(
+      tx,
+      'evt-1',
+      incomingEvent({ ageRestriction: '21+' }),
+      COMMUNITY_SOURCE,
+      null,
+    );
 
     expect(stepArg(updatesOf(ops, events)[0]!, 'set')).not.toHaveProperty('ageRestriction');
   });

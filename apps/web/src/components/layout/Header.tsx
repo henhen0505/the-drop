@@ -60,9 +60,7 @@ export function Header() {
                   isOpen={isNotifOpen}
                   onClick={() => setIsNotifOpen((open) => !open)}
                 />
-                {isNotifOpen && (
-                  <NotificationDropdown onClose={() => setIsNotifOpen(false)} />
-                )}
+                {isNotifOpen && <NotificationDropdown onClose={() => setIsNotifOpen(false)} />}
               </div>
               <Link to="/profile" className={styles.userName}>
                 {user?.displayName}

@@ -162,9 +162,7 @@ export async function listCandidates(opts: ListCandidatesOptions): Promise<ListC
 
   const last = page[page.length - 1];
   const cursor =
-    hasMore && last
-      ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
-      : null;
+    hasMore && last ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id }) : null;
 
   return { data, cursor };
 }

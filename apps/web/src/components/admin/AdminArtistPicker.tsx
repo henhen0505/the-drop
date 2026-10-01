@@ -20,7 +20,11 @@ const DEFAULT_MAX = 50; // matches admin-event.validation.ts idList(50) for arti
 /** Debounced search-and-multi-select for an event's lineup. The first
  * selected artist is the headliner (billing order = selection order), per
  * admin-event.service.ts replaceArtists. */
-export function AdminArtistPicker({ selected, onChange, max = DEFAULT_MAX }: AdminArtistPickerProps) {
+export function AdminArtistPicker({
+  selected,
+  onChange,
+  max = DEFAULT_MAX,
+}: AdminArtistPickerProps) {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounce(query, DEBOUNCE_MS);
   const { data: results, isLoading } = useArtistSearch(debouncedQuery.trim());
@@ -69,7 +73,9 @@ export function AdminArtistPicker({ selected, onChange, max = DEFAULT_MAX }: Adm
       {query.trim().length >= 2 && (
         <div className={styles.results}>
           {isLoading && <p className={styles.status}>Searching...</p>}
-          {!isLoading && results?.length === 0 && <p className={styles.status}>No artists found.</p>}
+          {!isLoading && results?.length === 0 && (
+            <p className={styles.status}>No artists found.</p>
+          )}
           {results
             ?.filter((artist) => !selectedIds.has(artist.id))
             .map((artist) => (

@@ -11,4 +11,6 @@ export const httpUrl = z
   .trim()
   .max(MAX_URL_LENGTH)
   .url()
-  .refine((value) => /^https?:\/\//i.test(value), { message: 'URL must start with http:// or https://' });
+  .refine((value) => /^https?:\/\//i.test(value), {
+    message: 'URL must start with http:// or https://',
+  });

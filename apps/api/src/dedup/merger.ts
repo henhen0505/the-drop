@@ -9,10 +9,11 @@ import { confidenceForSource, planFieldMerge } from './merge-rules';
 import type { ExistingEventFields } from './merge-rules';
 import type { DbTx, NormalizedEvent, SourceRecord } from './types';
 
-const VENDORS: Partial<Record<SourceType, { name: string; classification: VendorClassification }>> = {
-  TICKETMASTER: { name: 'Ticketmaster', classification: 'OFFICIAL' },
-  SEATGEEK: { name: 'SeatGeek', classification: 'VERIFIED_RESALE' },
-};
+const VENDORS: Partial<Record<SourceType, { name: string; classification: VendorClassification }>> =
+  {
+    TICKETMASTER: { name: 'Ticketmaster', classification: 'OFFICIAL' },
+    SEATGEEK: { name: 'SeatGeek', classification: 'VERIFIED_RESALE' },
+  };
 
 async function upsertSourceRecords(
   tx: DbTx,
@@ -35,7 +36,11 @@ async function upsertSourceRecords(
       .values(values)
       .onConflictDoUpdate({
         target: [eventSources.sourceType, eventSources.externalId],
-        set: { rawData: values.rawData, sourceUrl: values.sourceUrl, lastSyncedAt: values.lastSyncedAt },
+        set: {
+          rawData: values.rawData,
+          sourceUrl: values.sourceUrl,
+          lastSyncedAt: values.lastSyncedAt,
+        },
       });
     await tx
       .insert(eventExternalIds)
@@ -133,7 +138,11 @@ export async function generateEventSlug(tx: DbTx, title: string, startsAt: Date)
   } catch {
     return slugifyWithSuffix('event');
   }
-  const [taken] = await tx.select({ id: events.id }).from(events).where(eq(events.slug, base)).limit(1);
+  const [taken] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(eq(events.slug, base))
+    .limit(1);
   return taken ? slugifyWithSuffix(label) : base;
 }
 
@@ -144,7 +153,10 @@ export async function createCanonicalEvent(
   resolvedVenueId: string | null,
 ): Promise<string> {
   const startsAt = new Date(incoming.startsAt);
-  const provenance: Record<string, string> = { title: source.sourceType, startsAt: source.sourceType };
+  const provenance: Record<string, string> = {
+    title: source.sourceType,
+    startsAt: source.sourceType,
+  };
   if (incoming.description) provenance.description = source.sourceType;
   if (incoming.imageUrl) provenance.imageUrl = source.sourceType;
   if (incoming.endsAt) provenance.endsAt = source.sourceType;

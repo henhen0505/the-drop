@@ -12,7 +12,9 @@ describe('listSubmissionsSchema.query', () => {
   });
 
   it('accepts any real status, a limit and a cursor', () => {
-    expect(listSubmissionsSchema.query.parse({ status: 'MERGED', limit: '10', cursor: 'abc' })).toEqual({
+    expect(
+      listSubmissionsSchema.query.parse({ status: 'MERGED', limit: '10', cursor: 'abc' }),
+    ).toEqual({
       status: 'MERGED',
       limit: 10,
       cursor: 'abc',
@@ -34,7 +36,9 @@ describe('reviewSubmissionSchema', () => {
 
   it('accepts approve and reject with optional notes', () => {
     expect(reviewSubmissionSchema.body.safeParse({ status: 'APPROVED' }).success).toBe(true);
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'Spam' }).success).toBe(true);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'Spam' }).success,
+    ).toBe(true);
   });
 
   it('only allows the three decisions, not PENDING', () => {
@@ -45,17 +49,31 @@ describe('reviewSubmissionSchema', () => {
 
   it('requires mergedEventId, as a UUID, for MERGED', () => {
     expect(reviewSubmissionSchema.body.safeParse({ status: 'MERGED' }).success).toBe(false);
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'MERGED', mergedEventId: 'nope' }).success).toBe(false);
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'MERGED', mergedEventId: ID }).success).toBe(true);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'MERGED', mergedEventId: 'nope' }).success,
+    ).toBe(false);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'MERGED', mergedEventId: ID }).success,
+    ).toBe(true);
   });
 
   it('rejects a mergedEventId on any other decision', () => {
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'APPROVED', mergedEventId: ID }).success).toBe(false);
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', mergedEventId: ID }).success).toBe(false);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'APPROVED', mergedEventId: ID }).success,
+    ).toBe(false);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', mergedEventId: ID }).success,
+    ).toBe(false);
   });
 
   it('bounds the review notes', () => {
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'x'.repeat(2000) }).success).toBe(true);
-    expect(reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'x'.repeat(2001) }).success).toBe(false);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'x'.repeat(2000) })
+        .success,
+    ).toBe(true);
+    expect(
+      reviewSubmissionSchema.body.safeParse({ status: 'REJECTED', reviewNotes: 'x'.repeat(2001) })
+        .success,
+    ).toBe(false);
   });
 });

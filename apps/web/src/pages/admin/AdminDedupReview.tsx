@@ -8,7 +8,12 @@ import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { ApiRequestError } from '../../services/api';
 import styles from './AdminDedupReview.module.css';
 
-const STATUS_TABS: DedupMatchStatus[] = ['PENDING_REVIEW', 'AUTO_MERGED', 'MANUAL_MERGED', 'REJECTED'];
+const STATUS_TABS: DedupMatchStatus[] = [
+  'PENDING_REVIEW',
+  'AUTO_MERGED',
+  'MANUAL_MERGED',
+  'REJECTED',
+];
 
 export default function AdminDedupReview() {
   const [status, setStatus] = useState<DedupMatchStatus>('PENDING_REVIEW');
@@ -43,7 +48,9 @@ export default function AdminDedupReview() {
 
       {resolveError && (
         <p className={styles.error}>
-          {resolveError instanceof ApiRequestError ? resolveError.message : 'Failed to resolve candidate.'}
+          {resolveError instanceof ApiRequestError
+            ? resolveError.message
+            : 'Failed to resolve candidate.'}
         </p>
       )}
 

@@ -11,7 +11,11 @@ const ID = '550e8400-e29b-41d4-a716-446655440000';
 const ID_2 = '6ba7b810-9dad-41d1-80b4-00c04fd430c8';
 
 function create(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { title: 'Knock2 at Brooklyn Mirage', startsAt: '2026-10-17T22:00:00-04:00', ...overrides };
+  return {
+    title: 'Knock2 at Brooklyn Mirage',
+    startsAt: '2026-10-17T22:00:00-04:00',
+    ...overrides,
+  };
 }
 
 describe('createAdminEventSchema', () => {
@@ -49,49 +53,76 @@ describe('createAdminEventSchema', () => {
   });
 
   it('requires a title and an ISO start time with an offset', () => {
-    expect(createAdminEventSchema.body.safeParse({ startsAt: '2026-10-17T22:00:00Z' }).success).toBe(false);
+    expect(
+      createAdminEventSchema.body.safeParse({ startsAt: '2026-10-17T22:00:00Z' }).success,
+    ).toBe(false);
     expect(createAdminEventSchema.body.safeParse({ title: 'x' }).success).toBe(false);
-    expect(createAdminEventSchema.body.safeParse(create({ startsAt: '2026-10-17T22:00:00' })).success).toBe(false);
+    expect(
+      createAdminEventSchema.body.safeParse(create({ startsAt: '2026-10-17T22:00:00' })).success,
+    ).toBe(false);
     expect(createAdminEventSchema.body.safeParse(create({ title: '   ' })).success).toBe(false);
   });
 
   it('allows a past start (an admin may backfill) but not an end at or before the start', () => {
-    expect(createAdminEventSchema.body.safeParse(create({ startsAt: '2020-01-01T00:00:00Z' })).success).toBe(true);
     expect(
-      createAdminEventSchema.body.safeParse(create({ endsAt: '2026-10-17T22:00:00-04:00' })).success,
+      createAdminEventSchema.body.safeParse(create({ startsAt: '2020-01-01T00:00:00Z' })).success,
+    ).toBe(true);
+    expect(
+      createAdminEventSchema.body.safeParse(create({ endsAt: '2026-10-17T22:00:00-04:00' }))
+        .success,
     ).toBe(false);
     expect(
-      createAdminEventSchema.body.safeParse(create({ endsAt: '2026-10-17T21:00:00-04:00' })).success,
+      createAdminEventSchema.body.safeParse(create({ endsAt: '2026-10-17T21:00:00-04:00' }))
+        .success,
     ).toBe(false);
   });
 
   it('removes duplicate artist and genre ids, keeping first-seen order', () => {
-    const parsed = createAdminEventSchema.body.parse(create({ artistIds: [ID, ID_2, ID], genreIds: [ID, ID] }));
+    const parsed = createAdminEventSchema.body.parse(
+      create({ artistIds: [ID, ID_2, ID], genreIds: [ID, ID] }),
+    );
 
     expect(parsed.artistIds).toEqual([ID, ID_2]);
     expect(parsed.genreIds).toEqual([ID]);
   });
 
   it('bounds the lists and requires UUIDs', () => {
-    expect(createAdminEventSchema.body.safeParse(create({ artistIds: ['nope'] })).success).toBe(false);
+    expect(createAdminEventSchema.body.safeParse(create({ artistIds: ['nope'] })).success).toBe(
+      false,
+    );
     expect(createAdminEventSchema.body.safeParse(create({ venueId: 'nope' })).success).toBe(false);
-    const many = Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    const many = Array.from(
+      { length: 51 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    );
     expect(createAdminEventSchema.body.safeParse(create({ artistIds: many })).success).toBe(false);
   });
 
   it('only creates PUBLISHED or DRAFT events', () => {
-    expect(createAdminEventSchema.body.safeParse(create({ status: 'CANCELLED' })).success).toBe(false);
+    expect(createAdminEventSchema.body.safeParse(create({ status: 'CANCELLED' })).success).toBe(
+      false,
+    );
     expect(createAdminEventSchema.body.safeParse(create({ status: 'DRAFT' })).success).toBe(true);
   });
 
   it('validates door time, time zone and the image URL', () => {
     expect(createAdminEventSchema.body.safeParse(create({ doorTime: '21:00' })).success).toBe(true);
-    expect(createAdminEventSchema.body.safeParse(create({ doorTime: '21:00:30' })).success).toBe(true);
+    expect(createAdminEventSchema.body.safeParse(create({ doorTime: '21:00:30' })).success).toBe(
+      true,
+    );
     expect(createAdminEventSchema.body.safeParse(create({ doorTime: '9pm' })).success).toBe(false);
-    expect(createAdminEventSchema.body.safeParse(create({ doorTime: '25:00' })).success).toBe(false);
-    expect(createAdminEventSchema.body.safeParse(create({ timezone: 'America/Chicago' })).success).toBe(true);
-    expect(createAdminEventSchema.body.safeParse(create({ timezone: 'Mars/Olympus' })).success).toBe(false);
-    expect(createAdminEventSchema.body.safeParse(create({ imageUrl: 'javascript:alert(1)' })).success).toBe(false);
+    expect(createAdminEventSchema.body.safeParse(create({ doorTime: '25:00' })).success).toBe(
+      false,
+    );
+    expect(
+      createAdminEventSchema.body.safeParse(create({ timezone: 'America/Chicago' })).success,
+    ).toBe(true);
+    expect(
+      createAdminEventSchema.body.safeParse(create({ timezone: 'Mars/Olympus' })).success,
+    ).toBe(false);
+    expect(
+      createAdminEventSchema.body.safeParse(create({ imageUrl: 'javascript:alert(1)' })).success,
+    ).toBe(false);
   });
 });
 
@@ -150,7 +181,10 @@ describe('updateAdminEventSchema', () => {
 
   it('accepts an artist list, including an empty one to clear the lineup', () => {
     expect(updateAdminEventSchema.body.parse({ artistIds: [] }).artistIds).toEqual([]);
-    expect(updateAdminEventSchema.body.parse({ artistIds: [ID, ID, ID_2] }).artistIds).toEqual([ID, ID_2]);
+    expect(updateAdminEventSchema.body.parse({ artistIds: [ID, ID, ID_2] }).artistIds).toEqual([
+      ID,
+      ID_2,
+    ]);
   });
 });
 
@@ -162,7 +196,12 @@ describe('deleteAdminEventSchema / listAdminEventsSchema', () => {
 
   it('list accepts a search, any status, a limit and a cursor', () => {
     expect(
-      listAdminEventsSchema.query.parse({ q: 'knock2', status: 'DRAFT', limit: '10', cursor: 'abc' }),
+      listAdminEventsSchema.query.parse({
+        q: 'knock2',
+        status: 'DRAFT',
+        limit: '10',
+        cursor: 'abc',
+      }),
     ).toEqual({ q: 'knock2', status: 'DRAFT', limit: 10, cursor: 'abc' });
     expect(listAdminEventsSchema.query.parse({})).toEqual({});
   });
@@ -176,12 +215,18 @@ describe('deleteAdminEventSchema / listAdminEventsSchema', () => {
 
 describe('mergeEventsSchema', () => {
   it('accepts two different events with no overrides', () => {
-    expect(mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID_2 }).success).toBe(true);
+    expect(mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID_2 }).success).toBe(
+      true,
+    );
   });
 
   it('rejects merging an event into itself and non-UUID ids', () => {
-    expect(mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID }).success).toBe(false);
-    expect(mergeEventsSchema.body.safeParse({ keepEventId: 'nope', mergeEventId: ID_2 }).success).toBe(false);
+    expect(mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID }).success).toBe(
+      false,
+    );
+    expect(
+      mergeEventsSchema.body.safeParse({ keepEventId: 'nope', mergeEventId: ID_2 }).success,
+    ).toBe(false);
     expect(mergeEventsSchema.body.safeParse({ keepEventId: ID }).success).toBe(false);
   });
 
@@ -197,12 +242,18 @@ describe('mergeEventsSchema', () => {
 
   it('rejects an unknown field name or choice', () => {
     expect(
-      mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID_2, fieldOverrides: { slug: 'merge' } })
-        .success,
+      mergeEventsSchema.body.safeParse({
+        keepEventId: ID,
+        mergeEventId: ID_2,
+        fieldOverrides: { slug: 'merge' },
+      }).success,
     ).toBe(false);
     expect(
-      mergeEventsSchema.body.safeParse({ keepEventId: ID, mergeEventId: ID_2, fieldOverrides: { title: 'both' } })
-        .success,
+      mergeEventsSchema.body.safeParse({
+        keepEventId: ID,
+        mergeEventId: ID_2,
+        fieldOverrides: { title: 'both' },
+      }).success,
     ).toBe(false);
   });
 });

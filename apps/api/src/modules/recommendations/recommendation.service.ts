@@ -1,7 +1,11 @@
 import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { events } from '../../db/schema/events';
-import { userArtistFollows, userEventStates, userGenrePreferences } from '../../db/schema/user-event-states';
+import {
+  userArtistFollows,
+  userEventStates,
+  userGenrePreferences,
+} from '../../db/schema/user-event-states';
 import { users } from '../../db/schema/users';
 import { venues } from '../../db/schema/venues';
 import {
@@ -81,11 +85,7 @@ function compareIds(a: string, b: string): number {
 
 /** Best score first; ties go to the soonest event, then id, so the order is total and stable. */
 function compareRanked(a: Ranked, b: Ranked): number {
-  return (
-    b.score - a.score ||
-    a.startsAt.getTime() - b.startsAt.getTime() ||
-    compareIds(a.id, b.id)
-  );
+  return b.score - a.score || a.startsAt.getTime() - b.startsAt.getTime() || compareIds(a.id, b.id);
 }
 
 function isAfterCursor(item: Ranked, cursor: RecommendationCursor): boolean {
@@ -206,7 +206,10 @@ export async function getRecommendations(
   });
 
   const ranked = scored
-    .map((entry) => ({ entry, key: { id: entry.row.id, score: entry.score, startsAt: entry.row.startsAt } }))
+    .map((entry) => ({
+      entry,
+      key: { id: entry.row.id, score: entry.score, startsAt: entry.row.startsAt },
+    }))
     .sort((a, b) => compareRanked(a.key, b.key))
     .filter(({ key }) => (cursorData ? isAfterCursor(key, cursorData) : true));
 
@@ -233,7 +236,13 @@ export async function getRecommendations(
     });
 
     return {
-      event: toEventListItem(row, eventArtists, eventGenres, statesByEvent.get(row.id), round4(score)),
+      event: toEventListItem(
+        row,
+        eventArtists,
+        eventGenres,
+        statesByEvent.get(row.id),
+        round4(score),
+      ),
       score: round4(score),
       explanation,
       factors: roundFactors(factors),

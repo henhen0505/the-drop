@@ -51,9 +51,7 @@ export async function matchGenres(externalTags: string[]): Promise<string[]> {
       continue;
     }
 
-    const nameMatch = allGenres.find(
-      (g) => g.name.toLowerCase() === tag.toLowerCase().trim(),
-    );
+    const nameMatch = allGenres.find((g) => g.name.toLowerCase() === tag.toLowerCase().trim());
     if (nameMatch) {
       matched.add(nameMatch.id);
       continue;
@@ -75,16 +73,11 @@ export async function matchGenres(externalTags: string[]): Promise<string[]> {
   return Array.from(matched);
 }
 
-export async function linkArtistGenres(
-  artistId: string,
-  genreIds: string[],
-): Promise<void> {
+export async function linkArtistGenres(artistId: string, genreIds: string[]): Promise<void> {
   if (genreIds.length === 0) return;
 
   await db.transaction(async (tx) => {
     await tx.delete(artistGenres).where(eq(artistGenres.artistId, artistId));
-    await tx
-      .insert(artistGenres)
-      .values(genreIds.map((genreId) => ({ artistId, genreId })));
+    await tx.insert(artistGenres).values(genreIds.map((genreId) => ({ artistId, genreId })));
   });
 }

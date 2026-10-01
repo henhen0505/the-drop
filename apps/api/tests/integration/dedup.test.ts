@@ -168,7 +168,9 @@ describe('GET /api/v1/admin/dedup/candidates', () => {
       cursor: null,
     });
 
-    const res = await supertest(app).get('/api/v1/admin/dedup/candidates').set('Authorization', AUTH);
+    const res = await supertest(app)
+      .get('/api/v1/admin/dedup/candidates')
+      .set('Authorization', AUTH);
 
     expect(res.status).toBe(200);
     expect(res.body.data[0].incoming.title).toBe('Knock2 -- NYC');
@@ -210,7 +212,9 @@ describe('GET /api/v1/admin/dedup/candidates', () => {
     expect(anonymous.status).toBe(401);
 
     actingAs('USER');
-    const user = await supertest(app).get('/api/v1/admin/dedup/candidates').set('Authorization', AUTH);
+    const user = await supertest(app)
+      .get('/api/v1/admin/dedup/candidates')
+      .set('Authorization', AUTH);
     expect(user.status).toBe(403);
     expect(dedupService.listCandidates).not.toHaveBeenCalled();
   });

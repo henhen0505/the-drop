@@ -3,7 +3,9 @@ import { similarEventsSchema } from '../../../../src/modules/events/similar-even
 
 describe('similarEventsSchema', () => {
   it('requires a UUID id', () => {
-    expect(similarEventsSchema.params.safeParse({ id: '550e8400-e29b-41d4-a716-446655440000' }).success).toBe(true);
+    expect(
+      similarEventsSchema.params.safeParse({ id: '550e8400-e29b-41d4-a716-446655440000' }).success,
+    ).toBe(true);
     expect(similarEventsSchema.params.safeParse({ id: 'some-slug' }).success).toBe(false);
   });
 

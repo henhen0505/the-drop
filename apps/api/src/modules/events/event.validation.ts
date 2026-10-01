@@ -18,7 +18,11 @@ export const listEventsSchema = {
     startsBefore: z.coerce.date().optional(),
     genreId: z.string().uuid().optional(),
     venueId: z.string().uuid().optional(),
-    ageRestriction: z.string().transform(normalizeAgeRestriction).pipe(z.string().min(1)).optional(),
+    ageRestriction: z
+      .string()
+      .transform(normalizeAgeRestriction)
+      .pipe(z.string().min(1))
+      .optional(),
     priceMin: z.coerce.number().int().min(0).optional(),
     priceMax: z.coerce.number().int().min(0).optional(),
     status: z.enum(['PUBLISHED', 'CANCELLED', 'POSTPONED', 'COMPLETED']).optional(),

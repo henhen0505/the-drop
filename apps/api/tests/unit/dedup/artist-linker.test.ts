@@ -56,7 +56,9 @@ describe('linkArtistsToEvent', () => {
     await linkArtistsToEvent(tx, 'evt-1', ['Skrillex', 'Fred again..'], 'SEATGEEK');
 
     const links = insertsInto(ops, eventArtists).map((op) => stepArg(op, 'values'));
-    expect(links).toEqual([{ eventId: 'evt-1', artistId: 'a-2', isHeadliner: false, sortOrder: 1 }]);
+    expect(links).toEqual([
+      { eventId: 'evt-1', artistId: 'a-2', isHeadliner: false, sortOrder: 1 },
+    ]);
     expect(stepArg(updatesOf(ops, events)[0]!, 'set')).toEqual({ artistCount: 2 });
   });
 

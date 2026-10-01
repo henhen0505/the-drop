@@ -41,11 +41,12 @@ export default function AdminEvents() {
   const [deletingEvent, setDeletingEvent] = useState<AdminEventListItem | null>(null);
   const [mergingEvent, setMergingEvent] = useState<AdminEventListItem | null>(null);
 
-  const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } = useAdminEvents({
-    q: debouncedQ.trim() || undefined,
-    status: status || undefined,
-    stale: staleOnly ? true : undefined,
-  });
+  const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } =
+    useAdminEvents({
+      q: debouncedQ.trim() || undefined,
+      status: status || undefined,
+      stale: staleOnly ? true : undefined,
+    });
   const { mutate: deleteEvent, isPending: isDeleting, error: deleteError } = useDeleteEvent();
   const { sentinelRef } = useInfiniteScroll({
     fetchNextPage,

@@ -27,17 +27,22 @@ describe('decodeTimestampIdCursor', () => {
       decodeTimestampIdCursor(encodeCursor({ createdAt: 'nope', id: ID }), 'createdAt'),
     ).toThrow(ValidationError);
     expect(() =>
-      decodeTimestampIdCursor(encodeCursor({ createdAt: '2026-10-01T00:00:00.000Z', id: 'x' }), 'createdAt'),
+      decodeTimestampIdCursor(
+        encodeCursor({ createdAt: '2026-10-01T00:00:00.000Z', id: 'x' }),
+        'createdAt',
+      ),
     ).toThrow(ValidationError);
     expect(() =>
       decodeTimestampIdCursor(encodeCursor({ createdAt: '2026-10-01T00:00:00.000Z' }), 'createdAt'),
     ).toThrow(ValidationError);
-    expect(() => decodeTimestampIdCursor(encodeCursor({ id: ID }), 'createdAt')).toThrow(ValidationError);
+    expect(() => decodeTimestampIdCursor(encodeCursor({ id: ID }), 'createdAt')).toThrow(
+      ValidationError,
+    );
   });
 
   it('rejects a number where a timestamp string is expected', () => {
-    expect(() => decodeTimestampIdCursor(encodeCursor({ createdAt: 12345, id: ID }), 'createdAt')).toThrow(
-      ValidationError,
-    );
+    expect(() =>
+      decodeTimestampIdCursor(encodeCursor({ createdAt: 12345, id: ID }), 'createdAt'),
+    ).toThrow(ValidationError);
   });
 });

@@ -94,7 +94,19 @@ describe('SubmitEvent', () => {
   it('search mode with a selected venue sends venueId, not venueNameRaw', async () => {
     const { apiMock } = await renderAsUser();
     apiMock.onGet('/venues').reply(200, {
-      data: [{ id: 'v1', name: 'Warehouse 5', slug: 'warehouse-5', city: 'Brooklyn', state: 'NY', country: 'US', imageUrl: null, venueType: null, capacity: null }],
+      data: [
+        {
+          id: 'v1',
+          name: 'Warehouse 5',
+          slug: 'warehouse-5',
+          city: 'Brooklyn',
+          state: 'NY',
+          country: 'US',
+          imageUrl: null,
+          venueType: null,
+          capacity: null,
+        },
+      ],
       cursor: null,
     });
     apiMock.onPost('/submissions').reply(201, {

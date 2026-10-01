@@ -57,7 +57,12 @@ describe('syncTicketmaster', () => {
 
     const result = await syncTicketmaster();
 
-    expect(result).toEqual({ eventsStaged: 2, eventsProcessed: 2, eventsFailed: 0, eventsSkipped: 0 });
+    expect(result).toEqual({
+      eventsStaged: 2,
+      eventsProcessed: 2,
+      eventsFailed: 0,
+      eventsSkipped: 0,
+    });
     expect(fetchAllEvents).toHaveBeenCalledTimes(TM_TARGET_STATES.length);
 
     const staged = insertsInto(ops, incomingEvents);
@@ -86,7 +91,12 @@ describe('syncTicketmaster', () => {
 
     const result = await syncTicketmaster();
 
-    expect(result).toEqual({ eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 1 });
+    expect(result).toEqual({
+      eventsStaged: 0,
+      eventsProcessed: 0,
+      eventsFailed: 0,
+      eventsSkipped: 1,
+    });
     expect(insertsInto(ops, incomingEvents)).toHaveLength(0);
   });
 
@@ -97,7 +107,12 @@ describe('syncTicketmaster', () => {
 
     const result = await syncTicketmaster();
 
-    expect(result).toEqual({ eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 0 });
+    expect(result).toEqual({
+      eventsStaged: 0,
+      eventsProcessed: 0,
+      eventsFailed: 0,
+      eventsSkipped: 0,
+    });
     expect(insertsInto(ops, incomingEvents)).toHaveLength(0);
     const statusUpsert = insertsInto(ops, syncStatus);
     expect(stepArg(statusUpsert[0]!, 'values')).toMatchObject({ eventsSynced: 0 });
@@ -106,7 +121,8 @@ describe('syncTicketmaster', () => {
   it('records the failure in sync_status and re-throws, keeping any events staged before the failure', async () => {
     vi.mocked(fetchAllEvents).mockImplementation(async ({ stateCode }) => {
       if (stateCode === TM_TARGET_STATES[0]) return [rawEvent('tm-1')];
-      if (stateCode === TM_TARGET_STATES[1]) throw new Error('Ticketmaster API error: 500 on events.json');
+      if (stateCode === TM_TARGET_STATES[1])
+        throw new Error('Ticketmaster API error: 500 on events.json');
       return [];
     });
     const ops = queueDb([[]]);

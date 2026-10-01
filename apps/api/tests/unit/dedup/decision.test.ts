@@ -69,12 +69,18 @@ describe('decide — REVIEW_ONLY launch mode (default)', () => {
 
 describe('decide — auto-merge enabled', () => {
   it('auto-merges at 0.85 and above', () => {
-    expect(decide(scored(0.85), 'SEATGEEK', AUTO_ON)).toEqual({ decision: 'AUTO_MERGE', reason: 'SCORE' });
+    expect(decide(scored(0.85), 'SEATGEEK', AUTO_ON)).toEqual({
+      decision: 'AUTO_MERGE',
+      reason: 'SCORE',
+    });
     expect(decide(scored(0.97), 'SEATGEEK', AUTO_ON).decision).toBe('AUTO_MERGE');
   });
 
   it('reviews 0.55 to just under 0.85', () => {
-    expect(decide(scored(0.8499), 'SEATGEEK', AUTO_ON)).toEqual({ decision: 'REVIEW', reason: 'SCORE' });
+    expect(decide(scored(0.8499), 'SEATGEEK', AUTO_ON)).toEqual({
+      decision: 'REVIEW',
+      reason: 'SCORE',
+    });
     expect(decide(scored(0.55), 'SEATGEEK', AUTO_ON).decision).toBe('REVIEW');
   });
 
@@ -83,7 +89,11 @@ describe('decide — auto-merge enabled', () => {
   });
 
   it('honors custom thresholds', () => {
-    const strict: DedupSettings = { autoMergeEnabled: true, autoMergeThreshold: 0.95, reviewThreshold: 0.6 };
+    const strict: DedupSettings = {
+      autoMergeEnabled: true,
+      autoMergeThreshold: 0.95,
+      reviewThreshold: 0.6,
+    };
     expect(decide(scored(0.9), 'SEATGEEK', strict).decision).toBe('REVIEW');
     expect(decide(scored(0.59), 'SEATGEEK', strict).decision).toBe('NO_MATCH');
   });
@@ -110,7 +120,10 @@ describe('same-venue-adjacent-date guard', () => {
   it('does not apply to same-day matches or weak venue matches', () => {
     expect(adjacentDateGuardTriggered(scored(0.95, { dateScore: 1 }), 'TICKETMASTER')).toBe(false);
     expect(
-      adjacentDateGuardTriggered(scored(0.95, { venueScore: 0.85, dateScore: 0.8 }), 'TICKETMASTER'),
+      adjacentDateGuardTriggered(
+        scored(0.95, { venueScore: 0.85, dateScore: 0.8 }),
+        'TICKETMASTER',
+      ),
     ).toBe(false);
   });
 });

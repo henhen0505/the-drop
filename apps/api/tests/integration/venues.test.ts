@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -162,7 +164,9 @@ describe('GET /api/v1/venues', () => {
   it('accepts an Authorization header (auth is optional)', async () => {
     vi.mocked(venueService.listVenues).mockResolvedValue({ data: [], cursor: null });
 
-    const res = await supertest(app).get('/api/v1/venues').set('Authorization', 'Bearer valid-token');
+    const res = await supertest(app)
+      .get('/api/v1/venues')
+      .set('Authorization', 'Bearer valid-token');
 
     expect(res.status).toBe(200);
   });

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TicketmasterEventRaw, TicketmasterSearchResponse } from '../../../../src/integrations/ticketmaster/ticketmaster.types';
+import type {
+  TicketmasterEventRaw,
+  TicketmasterSearchResponse,
+} from '../../../../src/integrations/ticketmaster/ticketmaster.types';
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
@@ -41,7 +44,11 @@ async function loadAdapter() {
   return import('../../../../src/integrations/ticketmaster/ticketmaster.adapter');
 }
 
-const PARAMS = { stateCode: 'NY', startDateTime: '2024-08-01T00:00:00Z', endDateTime: '2024-08-31T00:00:00Z' };
+const PARAMS = {
+  stateCode: 'NY',
+  startDateTime: '2024-08-01T00:00:00Z',
+  endDateTime: '2024-08-31T00:00:00Z',
+};
 
 describe('ticketmaster adapter', () => {
   beforeEach(() => {
@@ -66,7 +73,11 @@ describe('ticketmaster adapter', () => {
       const raw = makeRawEvent();
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse(pageResponse([raw], { size: 200, totalElements: 1, totalPages: 1, number: 0 })));
+        .mockResolvedValueOnce(
+          jsonResponse(
+            pageResponse([raw], { size: 200, totalElements: 1, totalPages: 1, number: 0 }),
+          ),
+        );
       vi.stubGlobal('fetch', fetchMock);
 
       const { searchEvents } = await loadAdapter();
@@ -81,7 +92,9 @@ describe('ticketmaster adapter', () => {
     it('handles a response with no _embedded key (0 results) without throwing', async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse(pageResponse([], { size: 200, totalElements: 0, totalPages: 0, number: 0 })));
+        .mockResolvedValueOnce(
+          jsonResponse(pageResponse([], { size: 200, totalElements: 0, totalPages: 0, number: 0 })),
+        );
       vi.stubGlobal('fetch', fetchMock);
 
       const { searchEvents } = await loadAdapter();
@@ -102,8 +115,16 @@ describe('ticketmaster adapter', () => {
       const page1 = [makeRawEvent({ id: 'tm-last' })];
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse(pageResponse(page0, { size: 200, totalElements: 201, totalPages: 2, number: 0 })))
-        .mockResolvedValueOnce(jsonResponse(pageResponse(page1, { size: 200, totalElements: 201, totalPages: 2, number: 1 })));
+        .mockResolvedValueOnce(
+          jsonResponse(
+            pageResponse(page0, { size: 200, totalElements: 201, totalPages: 2, number: 0 }),
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse(
+            pageResponse(page1, { size: 200, totalElements: 201, totalPages: 2, number: 1 }),
+          ),
+        );
       vi.stubGlobal('fetch', fetchMock);
 
       const { fetchAllEvents } = await loadAdapter();
@@ -120,7 +141,14 @@ describe('ticketmaster adapter', () => {
       const fullPage = () => Array.from({ length: 200 }, (_, i) => makeRawEvent({ id: `tm-${i}` }));
       const fetchMock = vi.fn().mockImplementation(() =>
         Promise.resolve(
-          jsonResponse(pageResponse(fullPage(), { size: 200, totalElements: 2000, totalPages: 10, number: 0 })),
+          jsonResponse(
+            pageResponse(fullPage(), {
+              size: 200,
+              totalElements: 2000,
+              totalPages: 10,
+              number: 0,
+            }),
+          ),
         ),
       );
       vi.stubGlobal('fetch', fetchMock);
@@ -137,7 +165,9 @@ describe('ticketmaster adapter', () => {
     it('handles a fully empty result set', async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse(pageResponse([], { size: 200, totalElements: 0, totalPages: 0, number: 0 })));
+        .mockResolvedValueOnce(
+          jsonResponse(pageResponse([], { size: 200, totalElements: 0, totalPages: 0, number: 0 })),
+        );
       vi.stubGlobal('fetch', fetchMock);
 
       const { fetchAllEvents } = await loadAdapter();

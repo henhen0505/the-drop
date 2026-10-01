@@ -1,8 +1,4 @@
-import {
-  ARTIST_FUZZY_THRESHOLD,
-  DEDUP_TIMEZONE,
-  DEDUP_WEIGHTS,
-} from './config';
+import { ARTIST_FUZZY_THRESHOLD, DEDUP_TIMEZONE, DEDUP_WEIGHTS } from './config';
 import { normalize } from './normalizer';
 import { trigramSimilarity } from './similarity';
 import type { CandidateEvent, NormalizedEvent, ScoreBreakdown, ScoredCandidate } from './types';
@@ -82,9 +78,7 @@ export function scoreTitle(incoming: NormalizedEvent, candidate: CandidateEvent)
   );
 }
 
-export function computeComposite(
-  scores: Omit<ScoreBreakdown, 'composite'>,
-): number {
+export function computeComposite(scores: Omit<ScoreBreakdown, 'composite'>): number {
   return (
     DEDUP_WEIGHTS.venue * scores.venueScore +
     DEDUP_WEIGHTS.date * scores.dateScore +
@@ -93,7 +87,10 @@ export function computeComposite(
   );
 }
 
-export function scoreCandidate(incoming: NormalizedEvent, candidate: CandidateEvent): ScoredCandidate {
+export function scoreCandidate(
+  incoming: NormalizedEvent,
+  candidate: CandidateEvent,
+): ScoredCandidate {
   const venueScore = scoreVenue(incoming, candidate);
   const dateScore = scoreDate(new Date(incoming.startsAt), candidate.startsAt);
   const artistScore = scoreArtists(incoming.artistNames, candidate.artistNames);

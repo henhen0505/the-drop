@@ -124,7 +124,11 @@ const SUBMISSION_ID = '11111111-1111-4111-8111-111111111111';
 const EVENT_ID = '33333333-3333-4333-8333-333333333333';
 
 function actingAs(role: 'USER' | 'PROMOTER' | 'ADMIN'): void {
-  vi.mocked(authService.verifyAccessToken).mockReturnValue({ sub: 'admin-1', email: 'a@test.com', role });
+  vi.mocked(authService.verifyAccessToken).mockReturnValue({
+    sub: 'admin-1',
+    email: 'a@test.com',
+    role,
+  });
 }
 
 const REVIEWED = {
@@ -173,10 +177,16 @@ describe('GET /api/v1/admin/submissions', () => {
       cursor: null,
     });
 
-    const res = await supertest(app).get('/api/v1/admin/submissions').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/admin/submissions')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(200);
-    expect(res.body.data[0].submitter).toEqual({ id: 'user-1', displayName: 'Raver', role: 'PROMOTER' });
+    expect(res.body.data[0].submitter).toEqual({
+      id: 'user-1',
+      displayName: 'Raver',
+      role: 'PROMOTER',
+    });
     expect(reviewService.listSubmissions).toHaveBeenCalledWith({
       status: 'PENDING',
       limit: undefined,
@@ -191,12 +201,20 @@ describe('GET /api/v1/admin/submissions', () => {
       .get('/api/v1/admin/submissions?status=REJECTED&limit=5&cursor=abc')
       .set('Authorization', AUTH_HEADER);
 
-    expect(reviewService.listSubmissions).toHaveBeenCalledWith({ status: 'REJECTED', limit: 5, cursor: 'abc' });
+    expect(reviewService.listSubmissions).toHaveBeenCalledWith({
+      status: 'REJECTED',
+      limit: 5,
+      cursor: 'abc',
+    });
   });
 
   it('400s on an unknown status or limit', async () => {
-    const status = await supertest(app).get('/api/v1/admin/submissions?status=DONE').set('Authorization', AUTH_HEADER);
-    const limit = await supertest(app).get('/api/v1/admin/submissions?limit=500').set('Authorization', AUTH_HEADER);
+    const status = await supertest(app)
+      .get('/api/v1/admin/submissions?status=DONE')
+      .set('Authorization', AUTH_HEADER);
+    const limit = await supertest(app)
+      .get('/api/v1/admin/submissions?limit=500')
+      .set('Authorization', AUTH_HEADER);
 
     expect(status.status).toBe(400);
     expect(limit.status).toBe(400);
@@ -206,9 +224,13 @@ describe('GET /api/v1/admin/submissions', () => {
     expect((await supertest(app).get('/api/v1/admin/submissions')).status).toBe(401);
 
     actingAs('PROMOTER');
-    const promoter = await supertest(app).get('/api/v1/admin/submissions').set('Authorization', AUTH_HEADER);
+    const promoter = await supertest(app)
+      .get('/api/v1/admin/submissions')
+      .set('Authorization', AUTH_HEADER);
     actingAs('USER');
-    const user = await supertest(app).get('/api/v1/admin/submissions').set('Authorization', AUTH_HEADER);
+    const user = await supertest(app)
+      .get('/api/v1/admin/submissions')
+      .set('Authorization', AUTH_HEADER);
 
     expect(promoter.status).toBe(403);
     expect(user.status).toBe(403);
@@ -224,15 +246,25 @@ describe('PATCH /api/v1/admin/submissions/:id', () => {
   });
 
   function patch(payload: Record<string, unknown>, id = SUBMISSION_ID) {
-    return supertest(app).patch(`/api/v1/admin/submissions/${id}`).set('Authorization', AUTH_HEADER).send(payload);
+    return supertest(app)
+      .patch(`/api/v1/admin/submissions/${id}`)
+      .set('Authorization', AUTH_HEADER)
+      .send(payload);
   }
 
   it('approves a submission, returning the result event and the dedup decision', async () => {
     const res = await patch({ status: 'APPROVED' });
 
     expect(res.status).toBe(200);
-    expect(res.body.data).toMatchObject({ id: SUBMISSION_ID, status: 'APPROVED', resultEventId: EVENT_ID, dedupDecision: 'NO_MATCH' });
-    expect(reviewService.reviewSubmission).toHaveBeenCalledWith(SUBMISSION_ID, 'admin-1', { status: 'APPROVED' });
+    expect(res.body.data).toMatchObject({
+      id: SUBMISSION_ID,
+      status: 'APPROVED',
+      resultEventId: EVENT_ID,
+      dedupDecision: 'NO_MATCH',
+    });
+    expect(reviewService.reviewSubmission).toHaveBeenCalledWith(SUBMISSION_ID, 'admin-1', {
+      status: 'APPROVED',
+    });
   });
 
   it('rejects with notes, recording the acting admin', async () => {
@@ -268,10 +300,14 @@ describe('PATCH /api/v1/admin/submissions/:id', () => {
   });
 
   it('maps an unknown submission to 404 and an already-reviewed one to 409', async () => {
-    vi.mocked(reviewService.reviewSubmission).mockRejectedValueOnce(new NotFoundError('Submission not found'));
+    vi.mocked(reviewService.reviewSubmission).mockRejectedValueOnce(
+      new NotFoundError('Submission not found'),
+    );
     expect((await patch({ status: 'APPROVED' })).status).toBe(404);
 
-    vi.mocked(reviewService.reviewSubmission).mockRejectedValueOnce(new ConflictError('Already reviewed'));
+    vi.mocked(reviewService.reviewSubmission).mockRejectedValueOnce(
+      new ConflictError('Already reviewed'),
+    );
     expect((await patch({ status: 'APPROVED' })).status).toBe(409);
   });
 

@@ -41,7 +41,8 @@ export function useAdminEvent(id: string | undefined) {
 export function useCreateEvent() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateAdminEventInput) => api.post<AdminEventDetail>('/admin/events', input),
+    mutationFn: (input: CreateAdminEventInput) =>
+      api.post<AdminEventDetail>('/admin/events', input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-events'] });
     },
@@ -74,7 +75,8 @@ export function useDeleteEvent() {
 export function useMergeEvents() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: MergeEventsInput) => api.post<AdminEventDetail>('/admin/events/merge', input),
+    mutationFn: (input: MergeEventsInput) =>
+      api.post<AdminEventDetail>('/admin/events/merge', input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-events'] });
     },

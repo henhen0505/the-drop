@@ -9,7 +9,14 @@ const UUID = '550e8400-e29b-41d4-a716-446655440000';
 
 describe('setEventStateSchema', () => {
   it('accepts a UUID id and every valid state', () => {
-    for (const state of ['DISCOVERED', 'INTERESTED', 'GOING', 'HAVE_TICKET', 'ATTENDED', 'CANCELLED']) {
+    for (const state of [
+      'DISCOVERED',
+      'INTERESTED',
+      'GOING',
+      'HAVE_TICKET',
+      'ATTENDED',
+      'CANCELLED',
+    ]) {
       expect(setEventStateSchema.params.safeParse({ id: UUID }).success).toBe(true);
       expect(setEventStateSchema.body.safeParse({ state }).success).toBe(true);
     }
@@ -42,7 +49,10 @@ describe('myRavesSchema.query', () => {
       'HAVE_TICKET',
     ]);
     expect(myRavesSchema.query.parse({ state: 'GOING' }).state).toEqual(['GOING']);
-    expect(myRavesSchema.query.parse({ state: 'GOING, ATTENDED' }).state).toEqual(['GOING', 'ATTENDED']);
+    expect(myRavesSchema.query.parse({ state: 'GOING, ATTENDED' }).state).toEqual([
+      'GOING',
+      'ATTENDED',
+    ]);
   });
 
   it('rejects an invalid state anywhere in the list, and an empty entry', () => {

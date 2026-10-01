@@ -23,7 +23,10 @@ import type { MergeEventsInput } from './admin-event.validation';
  * and genres are unioned, and any field the admin marked "merge" takes the merged event's value.
  * One transaction on the dedup lock, so it can't interleave with the ingestion pipeline.
  */
-export async function mergeEvents(adminId: string, input: MergeEventsInput): Promise<AdminEventDetail> {
+export async function mergeEvents(
+  adminId: string,
+  input: MergeEventsInput,
+): Promise<AdminEventDetail> {
   const { keepEventId, mergeEventId } = input;
 
   await db.transaction(async (tx) => {
@@ -58,12 +61,18 @@ export async function mergeEvents(adminId: string, input: MergeEventsInput): Pro
     }
 
     // Rows that simply change owner.
-    await tx.update(eventSources).set({ eventId: keepEventId }).where(eq(eventSources.eventId, mergeEventId));
+    await tx
+      .update(eventSources)
+      .set({ eventId: keepEventId })
+      .where(eq(eventSources.eventId, mergeEventId));
     await tx
       .update(eventExternalIds)
       .set({ eventId: keepEventId })
       .where(eq(eventExternalIds.eventId, mergeEventId));
-    await tx.update(ticketLinks).set({ eventId: keepEventId }).where(eq(ticketLinks.eventId, mergeEventId));
+    await tx
+      .update(ticketLinks)
+      .set({ eventId: keepEventId })
+      .where(eq(ticketLinks.eventId, mergeEventId));
     await tx
       .update(eventMatchCandidates)
       .set({ candidateEventId: keepEventId })

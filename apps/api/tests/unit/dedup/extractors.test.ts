@@ -24,10 +24,18 @@ describe('extractEvent — TICKETMASTER', () => {
     name: 'Skrillex at Brooklyn Mirage',
     url: 'https://www.ticketmaster.com/event/123',
     info: 'An epic night of bass music.',
-    dates: { start: { dateTime: '2024-08-15T22:00:00Z' }, end: { dateTime: '2024-08-16T04:00:00Z' } },
+    dates: {
+      start: { dateTime: '2024-08-15T22:00:00Z' },
+      end: { dateTime: '2024-08-16T04:00:00Z' },
+    },
     _embedded: {
       venues: [
-        { id: 'KovZpZAFnIEA', name: 'Brooklyn Mirage', city: { name: 'Brooklyn' }, state: { stateCode: 'NY' } },
+        {
+          id: 'KovZpZAFnIEA',
+          name: 'Brooklyn Mirage',
+          city: { name: 'Brooklyn' },
+          state: { stateCode: 'NY' },
+        },
       ],
       attractions: [{ name: 'Skrillex' }, { name: ' Fred Again.. ' }, {}],
     },
@@ -171,15 +179,28 @@ describe('extractEvent — COMMUNITY source URL and age restriction', () => {
   });
 
   it('defaults both to null when the submission has neither', () => {
-    const event = extractEvent('COMMUNITY', { title: 'Warehouse Rave', startsAt: '2030-10-31T23:00:00Z' });
+    const event = extractEvent('COMMUNITY', {
+      title: 'Warehouse Rave',
+      startsAt: '2030-10-31T23:00:00Z',
+    });
 
     expect(event.sourceUrl).toBeNull();
     expect(event.ageRestriction).toBeNull();
   });
 
   it('does not read an age restriction from Ticketmaster or SeatGeek payloads', () => {
-    expect(extractEvent('TICKETMASTER', { id: 'tm1', name: 'x', ageRestriction: '18+' } as Record<string, unknown>).ageRestriction).toBeUndefined();
-    expect(extractEvent('SEATGEEK', { id: 1, title: 'x', ageRestriction: '18+' } as Record<string, unknown>).ageRestriction).toBeUndefined();
+    expect(
+      extractEvent('TICKETMASTER', { id: 'tm1', name: 'x', ageRestriction: '18+' } as Record<
+        string,
+        unknown
+      >).ageRestriction,
+    ).toBeUndefined();
+    expect(
+      extractEvent('SEATGEEK', { id: 1, title: 'x', ageRestriction: '18+' } as Record<
+        string,
+        unknown
+      >).ageRestriction,
+    ).toBeUndefined();
   });
 });
 

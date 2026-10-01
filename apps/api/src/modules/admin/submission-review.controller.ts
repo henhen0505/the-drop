@@ -22,6 +22,10 @@ export const listSubmissions = asyncHandler(async (req, res) => {
 
 export const reviewSubmission = asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
-  const data = await reviewService.reviewSubmission(id, req.user!.id, req.body as ReviewSubmissionInput);
+  const data = await reviewService.reviewSubmission(
+    id,
+    req.user!.id,
+    req.body as ReviewSubmissionInput,
+  );
   res.json({ data });
 });

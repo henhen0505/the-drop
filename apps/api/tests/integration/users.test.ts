@@ -29,7 +29,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 

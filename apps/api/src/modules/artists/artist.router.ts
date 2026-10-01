@@ -6,15 +6,8 @@ import { validate } from '../../middleware/validate';
 import { requireAuth, optionalAuth } from '../../middleware/auth';
 import { authenticatedRateLimit } from '../../middleware/rate-limit';
 import { requireRole } from '../../middleware/require-role';
-import {
-  listArtistsSchema,
-  getArtistSchema,
-  artistIdParamSchema,
-} from './artist.validation';
-import {
-  ingestBySpotifyIdSchema,
-  searchAndIngestSchema,
-} from './ingestion.validation';
+import { listArtistsSchema, getArtistSchema, artistIdParamSchema } from './artist.validation';
+import { ingestBySpotifyIdSchema, searchAndIngestSchema } from './ingestion.validation';
 import { eventsByArtistSchema } from '../events/event.validation';
 
 const router = Router();

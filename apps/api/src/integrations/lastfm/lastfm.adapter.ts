@@ -12,11 +12,7 @@ function normalizeArtistInfo(raw: LastfmArtistInfoResponse['artist']): LastfmArt
   const cleanBio = bio?.replace(/\s*Read more on Last\.fm.*$/i, '').trim() || null;
 
   const rawTags = raw.tags?.tag;
-  const tags = Array.isArray(rawTags)
-    ? rawTags.map((t) => t.name)
-    : rawTags
-      ? [rawTags.name]
-      : [];
+  const tags = Array.isArray(rawTags) ? rawTags.map((t) => t.name) : rawTags ? [rawTags.name] : [];
 
   const rawSimilar = raw.similar?.artist;
   const similarArtists = Array.isArray(rawSimilar)

@@ -20,13 +20,7 @@ import { createCanonicalEvent, mergeIntoEvent } from '../../../src/dedup/merger'
 import { processIncomingEvent, processPendingBatch } from '../../../src/dedup/processor';
 import type { CandidateEvent, DedupSettings } from '../../../src/dedup/types';
 import { resolveVenue } from '../../../src/dedup/venue-matcher';
-import {
-  createFakeTx,
-  fakeChain,
-  insertsInto,
-  stepArg,
-  updatesOf,
-} from '../../helpers/fake-db';
+import { createFakeTx, fakeChain, insertsInto, stepArg, updatesOf } from '../../helpers/fake-db';
 import type { RecordedStep } from '../../helpers/fake-db';
 
 const AUTO_ON: DedupSettings = { ...DEFAULT_DEDUP_SETTINGS, autoMergeEnabled: true };
@@ -37,7 +31,14 @@ const TM_RAW = {
   url: 'https://www.ticketmaster.com/event/1',
   dates: { start: { dateTime: '2024-10-17T02:00:00Z' } },
   _embedded: {
-    venues: [{ id: 'tm-venue', name: 'Brooklyn Mirage', city: { name: 'Brooklyn' }, state: { stateCode: 'NY' } }],
+    venues: [
+      {
+        id: 'tm-venue',
+        name: 'Brooklyn Mirage',
+        city: { name: 'Brooklyn' },
+        state: { stateCode: 'NY' },
+      },
+    ],
     attractions: [{ name: 'Knock2' }],
   },
 };
@@ -169,7 +170,10 @@ describe('processIncomingEvent', () => {
       candidateEventId: 'evt-9',
       incomingTitle: 'Knock2 Live at Brooklyn Mirage',
       venueScore: 1,
-      matchDetails: expect.objectContaining({ reason: 'REVIEW_ONLY_MODE', incomingSource: 'TICKETMASTER' }),
+      matchDetails: expect.objectContaining({
+        reason: 'REVIEW_ONLY_MODE',
+        incomingSource: 'TICKETMASTER',
+      }),
     });
   });
 
@@ -179,7 +183,11 @@ describe('processIncomingEvent', () => {
 
     const result = await processIncomingEvent('inc-1', AUTO_ON);
 
-    expect(result).toMatchObject({ decision: 'AUTO_MERGE', reason: 'SCORE', matchedEventId: 'evt-9' });
+    expect(result).toMatchObject({
+      decision: 'AUTO_MERGE',
+      reason: 'SCORE',
+      matchedEventId: 'evt-9',
+    });
     expect(mergeIntoEvent).toHaveBeenCalledWith(
       expect.anything(),
       'evt-9',
@@ -261,7 +269,9 @@ describe('processPendingBatch', () => {
   });
 
   it('processes pending rows one at a time and tallies the outcomes', async () => {
-    vi.mocked(db.select).mockReturnValue(fakeChain([{ id: 'a' }, { id: 'b' }, { id: 'c' }]) as never);
+    vi.mocked(db.select).mockReturnValue(
+      fakeChain([{ id: 'a' }, { id: 'b' }, { id: 'c' }]) as never,
+    );
     vi.mocked(db.update).mockReturnValue(fakeChain([]) as never);
     vi.mocked(db.transaction)
       .mockResolvedValueOnce({ incomingId: 'a', status: 'PROCESSED' } as never)

@@ -14,7 +14,10 @@ import type { SubmissionRow } from './submission-view';
  * has no separately-entered city, so the event is created without a venue link and an admin can
  * attach one when editing it.
  */
-async function buildCommunityPayload(tx: DbTx, submission: SubmissionRow): Promise<Record<string, unknown>> {
+async function buildCommunityPayload(
+  tx: DbTx,
+  submission: SubmissionRow,
+): Promise<Record<string, unknown>> {
   let venueName = submission.venueNameRaw;
   let venueCity: string | null = null;
   let venueState: string | null = null;

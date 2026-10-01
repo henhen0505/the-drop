@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -131,7 +133,9 @@ const SAMPLE_RESULT = {
     },
   ],
   artists: [{ id: 'a1', name: 'Knock2', slug: 'knock2', imageUrl: null, rank: 0.88 }],
-  venues: [{ id: 'v1', name: 'Knockdown Center', slug: 'knockdown-center', city: 'Queens', rank: 0.72 }],
+  venues: [
+    { id: 'v1', name: 'Knockdown Center', slug: 'knockdown-center', city: 'Queens', rank: 0.72 },
+  ],
 };
 
 const SAMPLE_AUTOCOMPLETE = [
@@ -166,7 +170,9 @@ describe('GET /api/v1/search', () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
       ...SAMPLE_RESULT,
-      events: [{ ...SAMPLE_RESULT.events[0], startsAt: SAMPLE_RESULT.events[0]!.startsAt.toISOString() }],
+      events: [
+        { ...SAMPLE_RESULT.events[0], startsAt: SAMPLE_RESULT.events[0]!.startsAt.toISOString() },
+      ],
     });
     expect(res.body.data).toHaveProperty('events');
     expect(res.body.data).toHaveProperty('artists');
@@ -202,9 +208,7 @@ describe('GET /api/v1/search', () => {
 
     await supertest(app).get('/api/v1/search?q=knock2&limit=5');
 
-    expect(searchService.search).toHaveBeenCalledWith(
-      expect.objectContaining({ limit: 5 }),
-    );
+    expect(searchService.search).toHaveBeenCalledWith(expect.objectContaining({ limit: 5 }));
   });
 
   it('returns 400 for a 1-character q', async () => {
@@ -239,7 +243,9 @@ describe('GET /api/v1/search', () => {
   it('works with a valid auth token present', async () => {
     vi.mocked(searchService.search).mockResolvedValue(SAMPLE_RESULT);
 
-    const res = await supertest(app).get('/api/v1/search?q=knock2').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/search?q=knock2')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(200);
   });

@@ -95,13 +95,17 @@ describe('reviewSubmission', () => {
   it('404s for an unknown submission', async () => {
     useDb([[]]);
 
-    await expect(reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'REJECTED' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'REJECTED' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('409s when the submission was already reviewed, changing nothing', async () => {
     useDb([[submission({ status: 'APPROVED' })]]);
 
-    await expect(reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'REJECTED' })).rejects.toBeInstanceOf(ConflictError);
+    await expect(
+      reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'REJECTED' }),
+    ).rejects.toBeInstanceOf(ConflictError);
     expect(updatesOf(ops, communitySubmissions)).toHaveLength(0);
     expect(insertsInto(ops, adminAuditLog)).toHaveLength(0);
   });
@@ -116,9 +120,16 @@ describe('reviewSubmission', () => {
 
   describe('REJECTED', () => {
     it('records the decision and reviewer without creating anything', async () => {
-      useDb([[submission()], [submission({ status: 'REJECTED', reviewNotes: 'Duplicate flyer' })], []]);
+      useDb([
+        [submission()],
+        [submission({ status: 'REJECTED', reviewNotes: 'Duplicate flyer' })],
+        [],
+      ]);
 
-      const result = await reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'REJECTED', reviewNotes: 'Duplicate flyer' });
+      const result = await reviewSubmission(SUBMISSION_ID, ADMIN, {
+        status: 'REJECTED',
+        reviewNotes: 'Duplicate flyer',
+      });
 
       expect(convertSubmission).not.toHaveBeenCalled();
       expect(mergeSubmissionIntoEvent).not.toHaveBeenCalled();
@@ -129,7 +140,11 @@ describe('reviewSubmission', () => {
         mergedEventId: null,
       });
       expect(setValues().reviewedAt).toBeInstanceOf(Date);
-      expect(result).toMatchObject({ status: 'REJECTED', resultEventId: null, dedupDecision: null });
+      expect(result).toMatchObject({
+        status: 'REJECTED',
+        resultEventId: null,
+        dedupDecision: null,
+      });
       expect(result).not.toHaveProperty('reviewedBy');
     });
 
@@ -143,7 +158,11 @@ describe('reviewSubmission', () => {
         action: 'submission_rejected',
         targetType: 'submission',
         targetId: SUBMISSION_ID,
-        details: expect.objectContaining({ submitterId: 'user-1', reviewNotes: 'Spam', resultEventId: null }),
+        details: expect.objectContaining({
+          submitterId: 'user-1',
+          reviewNotes: 'Spam',
+          resultEventId: null,
+        }),
       });
     });
   });
@@ -157,8 +176,16 @@ describe('reviewSubmission', () => {
 
       expect(convertSubmission).toHaveBeenCalledOnce();
       expect(vi.mocked(convertSubmission).mock.calls[0]?.[1]).toMatchObject({ id: SUBMISSION_ID });
-      expect(setValues()).toMatchObject({ status: 'APPROVED', reviewedBy: ADMIN, mergedEventId: null });
-      expect(result).toMatchObject({ status: 'APPROVED', resultEventId: EVENT_ID, dedupDecision: 'NO_MATCH' });
+      expect(setValues()).toMatchObject({
+        status: 'APPROVED',
+        reviewedBy: ADMIN,
+        mergedEventId: null,
+      });
+      expect(result).toMatchObject({
+        status: 'APPROVED',
+        resultEventId: EVENT_ID,
+        dedupDecision: 'NO_MATCH',
+      });
       expect(auditValues()).toMatchObject({
         action: 'submission_approved',
         details: expect.objectContaining({
@@ -181,14 +208,20 @@ describe('reviewSubmission', () => {
 
       const result = await reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'APPROVED' });
 
-      expect(result).toMatchObject({ status: 'APPROVED', resultEventId: null, dedupDecision: 'REVIEW' });
+      expect(result).toMatchObject({
+        status: 'APPROVED',
+        resultEventId: null,
+        dedupDecision: 'REVIEW',
+      });
     });
 
     it('leaves the submission untouched when the pipeline fails (the whole transaction rolls back)', async () => {
       vi.mocked(convertSubmission).mockRejectedValue(new Error('pipeline failed'));
       useDb([[submission()]]);
 
-      await expect(reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'APPROVED' })).rejects.toThrow('pipeline failed');
+      await expect(reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'APPROVED' })).rejects.toThrow(
+        'pipeline failed',
+      );
       expect(updatesOf(ops, communitySubmissions)).toHaveLength(0);
       expect(insertsInto(ops, adminAuditLog)).toHaveLength(0);
     });
@@ -196,9 +229,17 @@ describe('reviewSubmission', () => {
 
   describe('MERGED', () => {
     it('folds the submission into the chosen event and records which one', async () => {
-      useDb([[submission()], [{ id: EVENT_ID }], [submission({ status: 'MERGED', mergedEventId: EVENT_ID })], []]);
+      useDb([
+        [submission()],
+        [{ id: EVENT_ID }],
+        [submission({ status: 'MERGED', mergedEventId: EVENT_ID })],
+        [],
+      ]);
 
-      const result = await reviewSubmission(SUBMISSION_ID, ADMIN, { status: 'MERGED', mergedEventId: EVENT_ID });
+      const result = await reviewSubmission(SUBMISSION_ID, ADMIN, {
+        status: 'MERGED',
+        mergedEventId: EVENT_ID,
+      });
 
       expect(mergeSubmissionIntoEvent).toHaveBeenCalledOnce();
       const call = vi.mocked(mergeSubmissionIntoEvent).mock.calls[0];
@@ -301,7 +342,12 @@ describe('listSubmissions', () => {
   it('pages with a (createdAt, id) cursor ascending', async () => {
     useDb([
       [
-        listRow({ submission: submission({ id: SUBMISSION_ID, createdAt: new Date('2026-09-20T12:00:00Z') }) }),
+        listRow({
+          submission: submission({
+            id: SUBMISSION_ID,
+            createdAt: new Date('2026-09-20T12:00:00Z'),
+          }),
+        }),
         listRow({ submission: submission({ id: '99999999-9999-4999-8999-999999999999' }) }),
       ],
     ]);
@@ -309,12 +355,17 @@ describe('listSubmissions', () => {
     const result = await listSubmissions({ limit: 1 });
 
     expect(result.data).toHaveLength(1);
-    expect(decodeCursor(result.cursor!)).toEqual({ createdAt: '2026-09-20T12:00:00.000Z', id: SUBMISSION_ID });
+    expect(decodeCursor(result.cursor!)).toEqual({
+      createdAt: '2026-09-20T12:00:00.000Z',
+      id: SUBMISSION_ID,
+    });
   });
 
   it('resumes strictly after the cursor and rejects a malformed one', async () => {
     useDb([[]]);
-    await listSubmissions({ cursor: encodeCursor({ createdAt: '2026-09-20T12:00:00.000Z', id: SUBMISSION_ID }) });
+    await listSubmissions({
+      cursor: encodeCursor({ createdAt: '2026-09-20T12:00:00.000Z', id: SUBMISSION_ID }),
+    });
     expect(whereOf(ops[0], dialect).sql).toContain(
       '("community_submissions"."created_at", "community_submissions"."id") > (',
     );

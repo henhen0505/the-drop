@@ -95,7 +95,12 @@ export function VenuePicker({ value, onChange }: VenuePickerProps) {
             maxLength={200}
             value={value.venueNameRaw}
             onChange={(event) =>
-              onChange({ ...value, mode: 'manual', venueId: null, venueNameRaw: event.target.value })
+              onChange({
+                ...value,
+                mode: 'manual',
+                venueId: null,
+                venueNameRaw: event.target.value,
+              })
             }
           />
           <input
@@ -104,7 +109,12 @@ export function VenuePicker({ value, onChange }: VenuePickerProps) {
             maxLength={300}
             value={value.venueAddressRaw}
             onChange={(event) =>
-              onChange({ ...value, mode: 'manual', venueId: null, venueAddressRaw: event.target.value })
+              onChange({
+                ...value,
+                mode: 'manual',
+                venueId: null,
+                venueAddressRaw: event.target.value,
+              })
             }
           />
         </div>

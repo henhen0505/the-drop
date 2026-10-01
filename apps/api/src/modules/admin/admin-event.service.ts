@@ -335,7 +335,12 @@ async function replaceArtists(tx: DbTx, eventId: string, artistIds: string[]): P
   await tx.delete(eventArtists).where(eq(eventArtists.eventId, eventId));
   if (artistIds.length > 0) {
     await tx.insert(eventArtists).values(
-      artistIds.map((artistId, index) => ({ eventId, artistId, isHeadliner: index === 0, sortOrder: index })),
+      artistIds.map((artistId, index) => ({
+        eventId,
+        artistId,
+        isHeadliner: index === 0,
+        sortOrder: index,
+      })),
     );
   }
   await tx.update(events).set({ artistCount: artistIds.length }).where(eq(events.id, eventId));

@@ -28,7 +28,8 @@ function useFakeDb(results: unknown[]): void {
   const fake = createFakeTx(results);
   ops = fake.ops;
   const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
-  vi.mocked(db.select).mockImplementation(((...args: unknown[]) => target.select?.(...args)) as never);
+  vi.mocked(db.select).mockImplementation(((...args: unknown[]) =>
+    target.select?.(...args)) as never);
 }
 
 function render(op: RecordedOp | undefined, step: string): { sql: string; params: unknown[] } {
@@ -48,7 +49,11 @@ function userRow(overrides: Record<string, unknown> = {}): Record<string, unknow
   };
 }
 
-function candidate(id: string, day: number, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function candidate(
+  id: string,
+  day: number,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     id,
     title: `Event ${id.slice(-1)}`,
@@ -73,7 +78,15 @@ function candidate(id: string, day: number, overrides: Record<string, unknown> =
 }
 
 function artistRow(eventId: string, id: string, name: string): Record<string, unknown> {
-  return { eventId, id, name, slug: name.toLowerCase(), imageUrl: null, isHeadliner: true, sortOrder: 0 };
+  return {
+    eventId,
+    id,
+    name,
+    slug: name.toLowerCase(),
+    imageUrl: null,
+    isHeadliner: true,
+    sortOrder: 0,
+  };
 }
 
 // Call order: user, followed artists, preferred genres, venue visits, candidates, then the
@@ -134,7 +147,11 @@ describe('getRecommendations', () => {
       [{ genreId: 'g1' }],
       [],
       [
-        candidate(E2, 10, { venueId: 'v2', venueName: 'Hollywood Palladium', ...{ venueLatitude: LA.latitude, venueLongitude: LA.longitude } }),
+        candidate(E2, 10, {
+          venueId: 'v2',
+          venueName: 'Hollywood Palladium',
+          ...{ venueLatitude: LA.latitude, venueLongitude: LA.longitude },
+        }),
         candidate(E1, 20, {
           venueId: 'v1',
           venueName: 'Brooklyn Mirage',
@@ -165,7 +182,9 @@ describe('getRecommendations', () => {
       priceFit: 1,
       venueAffinity: 0,
     });
-    expect(first?.explanation).toBe('You follow Skrillex, and this matches your Dubstep preferences');
+    expect(first?.explanation).toBe(
+      'You follow Skrillex, and this matches your Dubstep preferences',
+    );
     expect(first?.event.userState).toBe('GOING');
     expect(first?.event.recommendationScore).toBe(0.9);
     expect(first?.event.venue?.name).toBe('Brooklyn Mirage');
@@ -197,7 +216,9 @@ describe('getRecommendations', () => {
     expect(result.data[0]?.score).toBe(0.275);
 
     const visits = render(ops[3], 'where');
-    expect(visits.params).toEqual(expect.arrayContaining([USER_ID, 'ATTENDED', 'GOING', 'HAVE_TICKET']));
+    expect(visits.params).toEqual(
+      expect.arrayContaining([USER_ID, 'ATTENDED', 'GOING', 'HAVE_TICKET']),
+    );
     expect(visits.sql).toContain('"events"."venue_id" is not null');
   });
 
@@ -207,7 +228,11 @@ describe('getRecommendations', () => {
       [],
       [],
       [],
-      [candidate(E1, 10, { minPriceCents: 3000 }), candidate(E2, 11, { minPriceCents: 9000 }), candidate(E3, 12)],
+      [
+        candidate(E1, 10, { minPriceCents: 3000 }),
+        candidate(E2, 11, { minPriceCents: 9000 }),
+        candidate(E3, 12),
+      ],
       [],
       [],
       [],
@@ -312,16 +337,7 @@ describe('getRecommendations', () => {
     });
 
     it('still resumes correctly when the event the cursor points at has since dropped out', async () => {
-      useFakeDb([
-        [userRow()],
-        [],
-        [],
-        [],
-        [candidate(E3, 30), candidate(E2, 20)],
-        [],
-        [],
-        [],
-      ]);
+      useFakeDb([[userRow()], [], [], [], [candidate(E3, 30), candidate(E2, 20)], [], [], []]);
 
       const cursor = encodeCursor({ score: 0.2, startsAt: '2026-10-15T22:00:00.000Z', id: E1 });
       const result = await getRecommendations(USER_ID, { cursor });
@@ -330,18 +346,26 @@ describe('getRecommendations', () => {
     });
 
     it('rejects a malformed cursor before touching the database', async () => {
-      await expect(getRecommendations(USER_ID, { cursor: 'nope' })).rejects.toBeInstanceOf(ValidationError);
+      await expect(getRecommendations(USER_ID, { cursor: 'nope' })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
       await expect(
         getRecommendations(USER_ID, {
           cursor: encodeCursor({ score: 'high', startsAt: '2026-10-15T22:00:00.000Z', id: E1 }),
         }),
       ).rejects.toBeInstanceOf(ValidationError);
       await expect(
-        getRecommendations(USER_ID, { cursor: encodeCursor({ score: 0.5, startsAt: 'x', id: E1 }) }),
+        getRecommendations(USER_ID, {
+          cursor: encodeCursor({ score: 0.5, startsAt: 'x', id: E1 }),
+        }),
       ).rejects.toBeInstanceOf(ValidationError);
       await expect(
         getRecommendations(USER_ID, {
-          cursor: encodeCursor({ score: 0.5, startsAt: '2026-10-15T22:00:00.000Z', id: 'not-a-uuid' }),
+          cursor: encodeCursor({
+            score: 0.5,
+            startsAt: '2026-10-15T22:00:00.000Z',
+            id: 'not-a-uuid',
+          }),
         }),
       ).rejects.toBeInstanceOf(ValidationError);
       expect(db.select).not.toHaveBeenCalled();

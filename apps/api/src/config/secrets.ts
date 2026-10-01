@@ -35,7 +35,6 @@ export async function loadSecretsFromSsm(prefix: string): Promise<void> {
 
   // Construct DATABASE_URL from individual EB env vars + SSM-fetched password
   if (fetched.DB_PASSWORD && process.env.DB_HOST) {
-    process.env.DATABASE_URL =
-      `postgresql://${process.env.DB_USER}:${fetched.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}`;
+    process.env.DATABASE_URL = `postgresql://${process.env.DB_USER}:${fetched.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}`;
   }
 }

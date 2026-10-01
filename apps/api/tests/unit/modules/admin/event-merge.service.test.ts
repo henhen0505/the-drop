@@ -9,7 +9,11 @@ vi.mock('../../../../src/dedup/lock', () => ({ acquireDedupLock: vi.fn() }));
 import { db } from '../../../../src/db/client';
 import { adminAuditLog } from '../../../../src/db/schema/admin';
 import { eventMatchCandidates } from '../../../../src/db/schema/dedup';
-import { eventExternalIds, eventSources, incomingEvents } from '../../../../src/db/schema/event-sources';
+import {
+  eventExternalIds,
+  eventSources,
+  incomingEvents,
+} from '../../../../src/db/schema/event-sources';
 import { eventArtists, eventGenres, events } from '../../../../src/db/schema/events';
 import { communitySubmissions } from '../../../../src/db/schema/submissions';
 import { ticketLinks } from '../../../../src/db/schema/ticket-links';
@@ -84,12 +88,23 @@ function world(w: World): OpResolver {
       if (keys.includes('event')) {
         const detail = w.keep === undefined ? eventRow(KEEP) : w.keep;
         return detail
-          ? [{ event: detail, venueId: null, venueName: null, venueSlug: null, venueCity: null, venueState: null }]
+          ? [
+              {
+                event: detail,
+                venueId: null,
+                venueName: null,
+                venueSlug: null,
+                venueCity: null,
+                venueState: null,
+              },
+            ]
           : [];
       }
       const params = whereOf(op, dialect).params;
-      if (params.includes(KEEP)) return w.keep === undefined ? [eventRow(KEEP)] : w.keep ? [w.keep] : [];
-      if (params.includes(MERGE)) return w.merged === undefined ? [eventRow(MERGE)] : w.merged ? [w.merged] : [];
+      if (params.includes(KEEP))
+        return w.keep === undefined ? [eventRow(KEEP)] : w.keep ? [w.keep] : [];
+      if (params.includes(MERGE))
+        return w.merged === undefined ? [eventRow(MERGE)] : w.merged ? [w.merged] : [];
       return [];
     }
     if (table === eventArtists) {
@@ -142,10 +157,14 @@ describe('mergeEvents', () => {
 
   it('404s when either event is missing, changing nothing', async () => {
     useWorld({ keep: null });
-    await expect(mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE })).rejects.toThrow('Event to keep was not found');
+    await expect(mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE })).rejects.toThrow(
+      'Event to keep was not found',
+    );
 
     useWorld({ merged: null });
-    await expect(mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE }),
+    ).rejects.toBeInstanceOf(NotFoundError);
     expect(writes('delete', events)).toHaveLength(0);
     expect(writes('update', eventSources)).toHaveLength(0);
   });
@@ -186,7 +205,7 @@ describe('mergeEvents', () => {
     expect(whereOf(ops[deleteIndex], dialect).params).toEqual([MERGE]);
   });
 
-  it('unions artists, appending the merged event\'s new ones after the kept lineup, never as headliner', async () => {
+  it("unions artists, appending the merged event's new ones after the kept lineup, never as headliner", async () => {
     useWorld({
       keptArtists: [
         { artistId: A1, sortOrder: 0 },
@@ -223,7 +242,9 @@ describe('mergeEvents', () => {
     expect(genreInsert?.steps.some((s) => s.name === 'onConflictDoNothing')).toBe(true);
 
     const [stateInsert] = writes('insert', userEventStates);
-    expect(valuesOf(stateInsert)).toEqual([{ userId: 'u1', state: 'GOING', createdAt, eventId: KEEP }]);
+    expect(valuesOf(stateInsert)).toEqual([
+      { userId: 'u1', state: 'GOING', createdAt, eventId: KEEP },
+    ]);
     expect(stateInsert?.steps.some((s) => s.name === 'onConflictDoNothing')).toBe(true);
   });
 
@@ -268,7 +289,11 @@ describe('mergeEvents', () => {
   it('does not stamp provenance for fields the merge rules never weigh', async () => {
     useWorld({ merged: eventRow(MERGE, { ageRestriction: '21+' }) });
 
-    await mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE, fieldOverrides: { ageRestriction: 'merge' } });
+    await mergeEvents(ADMIN, {
+      keepEventId: KEEP,
+      mergeEventId: MERGE,
+      fieldOverrides: { ageRestriction: 'merge' },
+    });
 
     const set = setOf(keepUpdate());
     expect(set.ageRestriction).toBe('21+');
@@ -282,7 +307,11 @@ describe('mergeEvents', () => {
     });
 
     await expect(
-      mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE, fieldOverrides: { startsAt: 'merge' } }),
+      mergeEvents(ADMIN, {
+        keepEventId: KEEP,
+        mergeEventId: MERGE,
+        fieldOverrides: { startsAt: 'merge' },
+      }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(writes('delete', events)).toHaveLength(0);
   });
@@ -310,7 +339,7 @@ describe('mergeEvents', () => {
     });
   });
 
-  it('returns the kept event\'s detail after the merge', async () => {
+  it("returns the kept event's detail after the merge", async () => {
     useWorld({});
 
     const result = await mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE });

@@ -13,7 +13,9 @@ export const createSubmissionSchema = {
         .string()
         .datetime({ offset: true })
         .transform((value) => new Date(value))
-        .refine((date) => date.getTime() > Date.now(), { message: 'eventStartsAt must be in the future' }),
+        .refine((date) => date.getTime() > Date.now(), {
+          message: 'eventStartsAt must be in the future',
+        }),
       venueId: z.string().uuid().optional(),
       venueNameRaw: requiredText(200).optional(),
       venueAddressRaw: requiredText(300).optional(),

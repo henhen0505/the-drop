@@ -5,11 +5,16 @@ const TICKETMASTER_TARGET_STATES = ['NY', 'CA', 'NV', 'CO', 'FL', 'IL', 'TX', 'P
 
 describe('lookupCityCoordinates', () => {
   it('resolves a known city and state', () => {
-    expect(lookupCityCoordinates('Brooklyn', 'NY')).toEqual({ latitude: 40.6782, longitude: -73.9442 });
+    expect(lookupCityCoordinates('Brooklyn', 'NY')).toEqual({
+      latitude: 40.6782,
+      longitude: -73.9442,
+    });
   });
 
   it('matches case-insensitively on both city and state', () => {
-    expect(lookupCityCoordinates('las vegas', 'nv')).toEqual(lookupCityCoordinates('Las Vegas', 'NV'));
+    expect(lookupCityCoordinates('las vegas', 'nv')).toEqual(
+      lookupCityCoordinates('Las Vegas', 'NV'),
+    );
     expect(lookupCityCoordinates('DENVER', 'co')).not.toBeNull();
   });
 

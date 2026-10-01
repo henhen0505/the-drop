@@ -19,9 +19,9 @@ describe('updateProfileSchema', () => {
   });
 
   it('rejects a displayName longer than 100 characters', () => {
-    expect(
-      updateProfileSchema.body.safeParse({ displayName: 'a'.repeat(101) }).success,
-    ).toBe(false);
+    expect(updateProfileSchema.body.safeParse({ displayName: 'a'.repeat(101) }).success).toBe(
+      false,
+    );
   });
 
   it('rejects travelRadiusKm > 500', () => {
@@ -67,9 +67,16 @@ describe('updateProfileSchema', () => {
   });
 
   it('accepts an https avatarUrl but rejects script and data URLs that would run when rendered', () => {
-    expect(updateProfileSchema.body.safeParse({ avatarUrl: 'https://example.com/me.png' }).success).toBe(true);
-    expect(updateProfileSchema.body.safeParse({ avatarUrl: 'javascript:alert(1)' }).success).toBe(false);
-    expect(updateProfileSchema.body.safeParse({ avatarUrl: 'data:text/html,<script>1</script>' }).success).toBe(false);
+    expect(
+      updateProfileSchema.body.safeParse({ avatarUrl: 'https://example.com/me.png' }).success,
+    ).toBe(true);
+    expect(updateProfileSchema.body.safeParse({ avatarUrl: 'javascript:alert(1)' }).success).toBe(
+      false,
+    );
+    expect(
+      updateProfileSchema.body.safeParse({ avatarUrl: 'data:text/html,<script>1</script>' })
+        .success,
+    ).toBe(false);
   });
 
   it('rejects a preferredState longer than 2 characters', () => {

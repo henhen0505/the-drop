@@ -85,9 +85,7 @@ export async function listVenues(opts: ListVenuesOptions): Promise<ListVenuesRes
     conditions.push(eq(venues.state, opts.state.toUpperCase()));
   }
   if (cursorData) {
-    conditions.push(
-      sql`(${venues.name}, ${venues.id}) > (${cursorData.name}, ${cursorData.id})`,
-    );
+    conditions.push(sql`(${venues.name}, ${venues.id}) > (${cursorData.name}, ${cursorData.id})`);
   }
 
   const rows = await db
@@ -117,9 +115,7 @@ export async function listVenues(opts: ListVenuesOptions): Promise<ListVenuesRes
 }
 
 export async function getVenue(idOrSlug: string): Promise<VenueDetail> {
-  const condition = UUID_REGEX.test(idOrSlug)
-    ? eq(venues.id, idOrSlug)
-    : eq(venues.slug, idOrSlug);
+  const condition = UUID_REGEX.test(idOrSlug) ? eq(venues.id, idOrSlug) : eq(venues.slug, idOrSlug);
 
   const [row] = await db
     .select({

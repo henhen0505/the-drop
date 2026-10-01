@@ -21,7 +21,9 @@ function normalizeArtist(raw: {
  * Look up an artist by Spotify ID via MusicBrainz's URL relationship lookup.
  * MB stores Spotify URLs as URL relations on artist entities.
  */
-export async function lookupBySpotifyId(spotifyId: string): Promise<MusicBrainzArtistResult | null> {
+export async function lookupBySpotifyId(
+  spotifyId: string,
+): Promise<MusicBrainzArtistResult | null> {
   try {
     // MusicBrainz allows browsing artists by URL resource
     const encoded = encodeURIComponent(`https://open.spotify.com/artist/${spotifyId}`);

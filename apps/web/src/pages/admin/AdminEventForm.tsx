@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { CreateAdminEventInput, EventStatus } from '@the-drop/types';
-import { AdminArtistPicker, type AdminArtistPickerValue } from '../../components/admin/AdminArtistPicker';
+import {
+  AdminArtistPicker,
+  type AdminArtistPickerValue,
+} from '../../components/admin/AdminArtistPicker';
 import { AdminGenrePicker } from '../../components/admin/AdminGenrePicker';
 import { VenuePicker, type VenuePickerValue } from '../../components/submissions/VenuePicker';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -64,7 +67,11 @@ export default function AdminEventForm() {
 
   const { data: existing, isLoading: isLoadingExisting } = useAdminEvent(id);
   const { mutate: createEvent, isPending: isCreating, error: createError } = useCreateEvent();
-  const { mutate: updateEvent, isPending: isUpdating, error: updateError } = useUpdateEvent(id ?? '');
+  const {
+    mutate: updateEvent,
+    isPending: isUpdating,
+    error: updateError,
+  } = useUpdateEvent(id ?? '');
 
   const [title, setTitle] = useState('');
   const [startsAt, setStartsAt] = useState('');
@@ -92,7 +99,12 @@ export default function AdminEventForm() {
     setTimezone(existing.timezone);
     setVenue(
       existing.venue
-        ? { mode: 'search', venueId: existing.venue.id, venueNameRaw: existing.venue.name, venueAddressRaw: '' }
+        ? {
+            mode: 'search',
+            venueId: existing.venue.id,
+            venueNameRaw: existing.venue.name,
+            venueAddressRaw: '',
+          }
         : emptyVenue(),
     );
     setArtists(existing.artists.map((artist) => ({ id: artist.id, name: artist.name })));
@@ -180,7 +192,9 @@ export default function AdminEventForm() {
   }
 
   const apiFieldErrors =
-    error instanceof ApiRequestError && error.code === 'VALIDATION_ERROR' ? fieldErrors(error.details) : [];
+    error instanceof ApiRequestError && error.code === 'VALIDATION_ERROR'
+      ? fieldErrors(error.details)
+      : [];
 
   return (
     <div className={styles.page}>

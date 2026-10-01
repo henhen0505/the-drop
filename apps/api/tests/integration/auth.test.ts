@@ -20,7 +20,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn().mockReturnValue('mock-access-token'),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn().mockReturnValue('mock-csrf-token'),
 }));
 
@@ -108,7 +110,13 @@ describe('POST /api/v1/auth/register', () => {
 
   it('returns 201 with user data and sets refresh cookie', async () => {
     vi.mocked(authService.registerUser).mockResolvedValue({
-      user: { id: 'u1', email: 'test@test.com', displayName: 'Test', role: 'USER', avatarUrl: null },
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
       accessToken: 'at-123',
       refreshToken: 'rt-123',
       csrfToken: 'csrf-123',
@@ -168,7 +176,13 @@ describe('POST /api/v1/auth/login', () => {
 
   it('returns 200 with auth data on success', async () => {
     vi.mocked(authService.loginUser).mockResolvedValue({
-      user: { id: 'u1', email: 'test@test.com', displayName: 'Test', role: 'USER', avatarUrl: null },
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
       accessToken: 'at-456',
       refreshToken: 'rt-456',
       csrfToken: 'csrf-456',
@@ -210,7 +224,13 @@ describe('POST /api/v1/auth/refresh', () => {
 
   it('returns 200 with new tokens when cookie and CSRF header are present', async () => {
     vi.mocked(authService.rotateRefreshToken).mockResolvedValue({
-      user: { id: 'u1', email: 'test@test.com', displayName: 'Test', role: 'USER', avatarUrl: null },
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
       accessToken: 'at-new',
       refreshToken: 'rt-new',
       csrfToken: 'csrf-new',
@@ -235,9 +255,7 @@ describe('POST /api/v1/auth/refresh', () => {
   });
 
   it('returns 401 when refresh cookie is missing', async () => {
-    const res = await supertest(app)
-      .post('/api/v1/auth/refresh')
-      .set('X-CSRF-Token', 'some-csrf');
+    const res = await supertest(app).post('/api/v1/auth/refresh').set('X-CSRF-Token', 'some-csrf');
 
     expect(res.status).toBe(401);
   });
@@ -308,7 +326,13 @@ describe('POST /api/v1/auth/google', () => {
 
   it('returns 200 with auth data and isNewUser flag', async () => {
     vi.mocked(authService.loginOrRegisterWithGoogle).mockResolvedValue({
-      user: { id: 'u1', email: 'test@test.com', displayName: 'Test', role: 'USER', avatarUrl: null },
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
       accessToken: 'at-g',
       refreshToken: 'rt-g',
       csrfToken: 'csrf-g',

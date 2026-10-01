@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -164,7 +166,9 @@ describe('GET /api/v1/events/:id/similar', () => {
   it('passes the signed-in user through so each event can carry their state', async () => {
     vi.mocked(similarService.getSimilarEvents).mockResolvedValue([]);
 
-    await supertest(app).get(`/api/v1/events/${EVENT_ID}/similar`).set('Authorization', AUTH_HEADER);
+    await supertest(app)
+      .get(`/api/v1/events/${EVENT_ID}/similar`)
+      .set('Authorization', AUTH_HEADER);
 
     expect(similarService.getSimilarEvents).toHaveBeenCalledWith(EVENT_ID, {
       limit: 10,
@@ -193,7 +197,9 @@ describe('GET /api/v1/events/:id/similar', () => {
   });
 
   it('404s when the event does not exist', async () => {
-    vi.mocked(similarService.getSimilarEvents).mockRejectedValue(new NotFoundError('Event not found'));
+    vi.mocked(similarService.getSimilarEvents).mockRejectedValue(
+      new NotFoundError('Event not found'),
+    );
 
     const res = await supertest(app).get(`/api/v1/events/${EVENT_ID}/similar`);
 

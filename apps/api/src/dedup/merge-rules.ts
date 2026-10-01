@@ -148,7 +148,10 @@ export function planFieldMerge(
   }
 
   const incomingStart = new Date(incoming.startsAt);
-  if (!sameInstant(incomingStart, existing.startsAt) && mayReplaceTime(existing, 'startsAt', source)) {
+  if (
+    !sameInstant(incomingStart, existing.startsAt) &&
+    mayReplaceTime(existing, 'startsAt', source)
+  ) {
     updates.startsAt = incomingStart;
     mark('startsAt');
   }

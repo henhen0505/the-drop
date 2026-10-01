@@ -26,7 +26,12 @@ function formatLocal(startsAt: string): string {
 
 /** Side-by-side comparison of an incoming ingested/submitted record against
  * the existing event the dedup pipeline flagged it as a possible match for. */
-export function DedupCandidateCard({ candidate, onMerge, onReject, isResolving = false }: DedupCandidateCardProps) {
+export function DedupCandidateCard({
+  candidate,
+  onMerge,
+  onReject,
+  isResolving = false,
+}: DedupCandidateCardProps) {
   const { incoming, candidate: existing } = candidate;
 
   return (
@@ -63,7 +68,9 @@ export function DedupCandidateCard({ candidate, onMerge, onReject, isResolving =
         {candidate.venueScore !== null && <ScoreBar label="Venue" value={candidate.venueScore} />}
         {candidate.dateScore !== null && <ScoreBar label="Date" value={candidate.dateScore} />}
         {candidate.titleScore !== null && <ScoreBar label="Title" value={candidate.titleScore} />}
-        {candidate.artistScore !== null && <ScoreBar label="Artists" value={candidate.artistScore} />}
+        {candidate.artistScore !== null && (
+          <ScoreBar label="Artists" value={candidate.artistScore} />
+        )}
       </div>
 
       {candidate.status === 'PENDING_REVIEW' && (

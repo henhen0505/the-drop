@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -131,7 +133,13 @@ const SAMPLE = {
         startsAt: new Date('2026-10-17T22:00:00Z'),
         endsAt: null,
         timezone: 'America/New_York',
-        venue: { id: 'v1', name: 'Brooklyn Mirage', slug: 'brooklyn-mirage', city: 'Brooklyn', state: 'NY' },
+        venue: {
+          id: 'v1',
+          name: 'Brooklyn Mirage',
+          slug: 'brooklyn-mirage',
+          city: 'Brooklyn',
+          state: 'NY',
+        },
         artists: [],
         genres: [],
         minPriceCents: 5000,
@@ -163,7 +171,9 @@ describe('GET /api/v1/recommendations', () => {
   it('returns scored recommendations with an explanation and the factor breakdown', async () => {
     vi.mocked(recommendationService.getRecommendations).mockResolvedValue(SAMPLE);
 
-    const res = await supertest(app).get('/api/v1/recommendations').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/recommendations')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(200);
     expect(res.body.data[0].score).toBe(0.94);
@@ -178,7 +188,10 @@ describe('GET /api/v1/recommendations', () => {
   });
 
   it('passes the limit and cursor through', async () => {
-    vi.mocked(recommendationService.getRecommendations).mockResolvedValue({ data: [], cursor: null });
+    vi.mocked(recommendationService.getRecommendations).mockResolvedValue({
+      data: [],
+      cursor: null,
+    });
 
     await supertest(app)
       .get('/api/v1/recommendations?limit=5&cursor=abc')
@@ -198,8 +211,12 @@ describe('GET /api/v1/recommendations', () => {
   });
 
   it('400s on an out-of-range limit', async () => {
-    const zero = await supertest(app).get('/api/v1/recommendations?limit=0').set('Authorization', AUTH_HEADER);
-    const huge = await supertest(app).get('/api/v1/recommendations?limit=101').set('Authorization', AUTH_HEADER);
+    const zero = await supertest(app)
+      .get('/api/v1/recommendations?limit=0')
+      .set('Authorization', AUTH_HEADER);
+    const huge = await supertest(app)
+      .get('/api/v1/recommendations?limit=101')
+      .set('Authorization', AUTH_HEADER);
 
     expect(zero.status).toBe(400);
     expect(huge.status).toBe(400);
@@ -207,9 +224,13 @@ describe('GET /api/v1/recommendations', () => {
   });
 
   it('maps a missing user to a 404', async () => {
-    vi.mocked(recommendationService.getRecommendations).mockRejectedValue(new NotFoundError('User not found'));
+    vi.mocked(recommendationService.getRecommendations).mockRejectedValue(
+      new NotFoundError('User not found'),
+    );
 
-    const res = await supertest(app).get('/api/v1/recommendations').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/recommendations')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(404);
   });

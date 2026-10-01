@@ -9,10 +9,7 @@ import { acquireDedupLock } from '../../dedup/lock';
 import type { MatchDecision } from '../../dedup/types';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
-import {
-  convertSubmission,
-  mergeSubmissionIntoEvent,
-} from '../submissions/submission-conversion';
+import { convertSubmission, mergeSubmissionIntoEvent } from '../submissions/submission-conversion';
 import { toSubmissionView, type SubmissionView } from '../submissions/submission-view';
 import { logAdminAction } from './audit';
 import type { ReviewSubmissionInput } from './submission-review.validation';
@@ -41,7 +38,9 @@ export interface ReviewedSubmission extends SubmissionView {
 }
 
 /** Oldest first: this is a review queue, so the longest-waiting submission comes up first. */
-export async function listSubmissions(opts: ListSubmissionsOptions): Promise<ListSubmissionsResult> {
+export async function listSubmissions(
+  opts: ListSubmissionsOptions,
+): Promise<ListSubmissionsResult> {
   const limit = parseLimit(opts.limit);
   const cursorData = opts.cursor ? decodeTimestampIdCursor(opts.cursor, 'createdAt') : undefined;
 
@@ -127,7 +126,11 @@ export async function reviewSubmission(
       dedupReason = result.reason;
     } else if (input.status === 'MERGED') {
       const target = input.mergedEventId!;
-      const [event] = await tx.select({ id: events.id }).from(events).where(eq(events.id, target)).limit(1);
+      const [event] = await tx
+        .select({ id: events.id })
+        .from(events)
+        .where(eq(events.id, target))
+        .limit(1);
       if (!event) {
         throw new NotFoundError('Event to merge into was not found');
       }

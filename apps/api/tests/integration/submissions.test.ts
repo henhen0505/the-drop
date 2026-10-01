@@ -125,11 +125,20 @@ const VENUE_ID = '22222222-2222-4222-8222-222222222222';
 const IN_A_MONTH = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
 function actingAs(role: 'USER' | 'PROMOTER' | 'ADMIN'): void {
-  vi.mocked(authService.verifyAccessToken).mockReturnValue({ sub: 'user-1', email: 'u@test.com', role });
+  vi.mocked(authService.verifyAccessToken).mockReturnValue({
+    sub: 'user-1',
+    email: 'u@test.com',
+    role,
+  });
 }
 
 function body(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { eventTitle: 'Underground Warehouse Rave', eventStartsAt: IN_A_MONTH, venueNameRaw: 'The Lot', ...overrides };
+  return {
+    eventTitle: 'Underground Warehouse Rave',
+    eventStartsAt: IN_A_MONTH,
+    venueNameRaw: 'The Lot',
+    ...overrides,
+  };
 }
 
 describe('POST /api/v1/submissions', () => {
@@ -144,7 +153,10 @@ describe('POST /api/v1/submissions', () => {
   });
 
   it('creates a submission and returns the contract shape with a 201', async () => {
-    const res = await supertest(app).post('/api/v1/submissions').set('Authorization', AUTH_HEADER).send(body());
+    const res = await supertest(app)
+      .post('/api/v1/submissions')
+      .set('Authorization', AUTH_HEADER)
+      .send(body());
 
     expect(res.status).toBe(201);
     expect(res.body.data).toEqual({
@@ -154,7 +166,7 @@ describe('POST /api/v1/submissions', () => {
     });
   });
 
-  it('passes the submitter\'s id and role, and the validated body with a real Date, to the service', async () => {
+  it("passes the submitter's id and role, and the validated body with a real Date, to the service", async () => {
     await supertest(app)
       .post('/api/v1/submissions')
       .set('Authorization', AUTH_HEADER)
@@ -180,7 +192,10 @@ describe('POST /api/v1/submissions', () => {
       createdAt: new Date('2026-09-20T12:00:00Z'),
     });
 
-    const res = await supertest(app).post('/api/v1/submissions').set('Authorization', AUTH_HEADER).send(body());
+    const res = await supertest(app)
+      .post('/api/v1/submissions')
+      .set('Authorization', AUTH_HEADER)
+      .send(body());
 
     expect(res.status).toBe(201);
     expect(res.body.data.status).toBe('APPROVED');
@@ -193,7 +208,10 @@ describe('POST /api/v1/submissions', () => {
   it('refuses an admin, per the contract (USER or PROMOTER only)', async () => {
     actingAs('ADMIN');
 
-    const res = await supertest(app).post('/api/v1/submissions').set('Authorization', AUTH_HEADER).send(body());
+    const res = await supertest(app)
+      .post('/api/v1/submissions')
+      .set('Authorization', AUTH_HEADER)
+      .send(body());
 
     expect(res.status).toBe(403);
     expect(submissionService.createSubmission).not.toHaveBeenCalled();
@@ -225,15 +243,22 @@ describe('POST /api/v1/submissions', () => {
   });
 
   it('maps a missing venue to a 400 and the pending cap to a 409', async () => {
-    vi.mocked(submissionService.createSubmission).mockRejectedValueOnce(new ValidationError('Venue not found'));
+    vi.mocked(submissionService.createSubmission).mockRejectedValueOnce(
+      new ValidationError('Venue not found'),
+    );
     const missingVenue = await supertest(app)
       .post('/api/v1/submissions')
       .set('Authorization', AUTH_HEADER)
       .send(body({ venueId: VENUE_ID }));
     expect(missingVenue.status).toBe(400);
 
-    vi.mocked(submissionService.createSubmission).mockRejectedValueOnce(new ConflictError('Too many pending'));
-    const tooMany = await supertest(app).post('/api/v1/submissions').set('Authorization', AUTH_HEADER).send(body());
+    vi.mocked(submissionService.createSubmission).mockRejectedValueOnce(
+      new ConflictError('Too many pending'),
+    );
+    const tooMany = await supertest(app)
+      .post('/api/v1/submissions')
+      .set('Authorization', AUTH_HEADER)
+      .send(body());
     expect(tooMany.status).toBe(409);
   });
 });
@@ -270,13 +295,19 @@ describe('GET /api/v1/users/me/submissions', () => {
     cursor: null,
   };
 
-  it('returns the user\'s own submissions with the reviewer\'s notes', async () => {
+  it("returns the user's own submissions with the reviewer's notes", async () => {
     vi.mocked(submissionService.listMySubmissions).mockResolvedValue(SAMPLE);
 
-    const res = await supertest(app).get('/api/v1/users/me/submissions').set('Authorization', AUTH_HEADER);
+    const res = await supertest(app)
+      .get('/api/v1/users/me/submissions')
+      .set('Authorization', AUTH_HEADER);
 
     expect(res.status).toBe(200);
-    expect(res.body.data[0]).toMatchObject({ id: SUBMISSION_ID, status: 'REJECTED', reviewNotes: 'Duplicate of an existing listing' });
+    expect(res.body.data[0]).toMatchObject({
+      id: SUBMISSION_ID,
+      status: 'REJECTED',
+      reviewNotes: 'Duplicate of an existing listing',
+    });
     expect(res.body.data[0]).not.toHaveProperty('reviewedBy');
     expect(res.body.cursor).toBeNull();
     expect(submissionService.listMySubmissions).toHaveBeenCalledWith('user-1', {
@@ -301,8 +332,12 @@ describe('GET /api/v1/users/me/submissions', () => {
   });
 
   it('400s on an unknown status or an out-of-range limit', async () => {
-    const status = await supertest(app).get('/api/v1/users/me/submissions?status=DONE').set('Authorization', AUTH_HEADER);
-    const limit = await supertest(app).get('/api/v1/users/me/submissions?limit=500').set('Authorization', AUTH_HEADER);
+    const status = await supertest(app)
+      .get('/api/v1/users/me/submissions?status=DONE')
+      .set('Authorization', AUTH_HEADER);
+    const limit = await supertest(app)
+      .get('/api/v1/users/me/submissions?limit=500')
+      .set('Authorization', AUTH_HEADER);
 
     expect(status.status).toBe(400);
     expect(limit.status).toBe(400);

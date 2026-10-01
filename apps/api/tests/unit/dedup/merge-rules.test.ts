@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  confidenceForSource,
-  planFieldMerge,
-  sourceRank,
-} from '../../../src/dedup/merge-rules';
+import { confidenceForSource, planFieldMerge, sourceRank } from '../../../src/dedup/merge-rules';
 import type { ExistingEventFields, IncomingFields } from '../../../src/dedup/merge-rules';
 
 function existingEvent(overrides: Partial<ExistingEventFields> = {}): ExistingEventFields {
@@ -63,7 +59,11 @@ describe('source ranking (spec Step 6)', () => {
 
 describe('planFieldMerge', () => {
   it('keeps the existing title when a lower-ranked source disagrees', () => {
-    const plan = planFieldMerge(existingEvent(), incomingFields({ title: 'KNOCK2 -- NYC' }), 'SEATGEEK');
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ title: 'KNOCK2 -- NYC' }),
+      'SEATGEEK',
+    );
     expect(plan.updates.title).toBeUndefined();
   });
 
@@ -79,7 +79,11 @@ describe('planFieldMerge', () => {
   });
 
   it('refreshes fields the same source supplied earlier', () => {
-    const plan = planFieldMerge(existingEvent(), incomingFields({ title: 'Knock2 — Late Show' }), 'TICKETMASTER');
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ title: 'Knock2 — Late Show' }),
+      'TICKETMASTER',
+    );
     expect(plan.updates.title).toBe('Knock2 — Late Show');
   });
 
@@ -102,7 +106,10 @@ describe('planFieldMerge', () => {
     });
     const plan = planFieldMerge(
       existing,
-      incomingFields({ description: 'A much longer description from SeatGeek.', imageUrl: 'https://img/sg.jpg' }),
+      incomingFields({
+        description: 'A much longer description from SeatGeek.',
+        imageUrl: 'https://img/sg.jpg',
+      }),
       'SEATGEEK',
     );
     expect(plan.updates.description).toBeUndefined();
@@ -132,22 +139,40 @@ describe('planFieldMerge', () => {
   });
 
   it('fills a missing end time', () => {
-    const plan = planFieldMerge(existingEvent(), incomingFields({ endsAt: '2024-10-17T08:00:00Z' }), 'SEATGEEK');
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ endsAt: '2024-10-17T08:00:00Z' }),
+      'SEATGEEK',
+    );
     expect(plan.updates.endsAt).toEqual(new Date('2024-10-17T08:00:00Z'));
   });
 
   it('fills a missing venue but keeps an existing one from a higher-ranked source', () => {
     const noVenue = existingEvent({ venueId: null, fieldProvenance: {} });
-    expect(planFieldMerge(noVenue, incomingFields({ resolvedVenueId: 'v-2' }), 'SEATGEEK').updates.venueId).toBe('v-2');
-    expect(planFieldMerge(existingEvent(), incomingFields({ resolvedVenueId: 'v-2' }), 'SEATGEEK').updates.venueId).toBeUndefined();
+    expect(
+      planFieldMerge(noVenue, incomingFields({ resolvedVenueId: 'v-2' }), 'SEATGEEK').updates
+        .venueId,
+    ).toBe('v-2');
+    expect(
+      planFieldMerge(existingEvent(), incomingFields({ resolvedVenueId: 'v-2' }), 'SEATGEEK')
+        .updates.venueId,
+    ).toBeUndefined();
   });
 
   it('upgrades confidence but never downgrades it', () => {
-    const community = existingEvent({ confidence: 'COMMUNITY', primarySource: 'COMMUNITY', fieldProvenance: {} });
-    expect(planFieldMerge(community, incomingFields(), 'TICKETMASTER').updates.confidence).toBe('TRUSTED_SOURCE');
+    const community = existingEvent({
+      confidence: 'COMMUNITY',
+      primarySource: 'COMMUNITY',
+      fieldProvenance: {},
+    });
+    expect(planFieldMerge(community, incomingFields(), 'TICKETMASTER').updates.confidence).toBe(
+      'TRUSTED_SOURCE',
+    );
 
     const verified = existingEvent({ confidence: 'ADMIN_VERIFIED' });
-    expect(planFieldMerge(verified, incomingFields(), 'SEATGEEK').updates.confidence).toBeUndefined();
+    expect(
+      planFieldMerge(verified, incomingFields(), 'SEATGEEK').updates.confidence,
+    ).toBeUndefined();
   });
 
   it('leaves an admin-verified event untouched by API sources', () => {
@@ -157,7 +182,12 @@ describe('planFieldMerge', () => {
     });
     const plan = planFieldMerge(
       verified,
-      incomingFields({ title: 'Different', startsAt: '2024-10-18T02:00:00Z', description: 'x', imageUrl: 'y' }),
+      incomingFields({
+        title: 'Different',
+        startsAt: '2024-10-18T02:00:00Z',
+        description: 'x',
+        imageUrl: 'y',
+      }),
       'TICKETMASTER',
     );
     expect(plan.updates.title).toBeUndefined();
@@ -172,7 +202,11 @@ describe('planFieldMerge', () => {
   });
 
   it('never overwrites status when the incoming status is undefined', () => {
-    const plan = planFieldMerge(existingEvent({ status: 'PUBLISHED' }), incomingFields(), 'TICKETMASTER');
+    const plan = planFieldMerge(
+      existingEvent({ status: 'PUBLISHED' }),
+      incomingFields(),
+      'TICKETMASTER',
+    );
     expect(plan.updates.status).toBeUndefined();
     expect(plan.provenance.status).toBeUndefined();
   });

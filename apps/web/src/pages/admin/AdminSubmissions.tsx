@@ -177,7 +177,11 @@ export default function AdminSubmissions() {
                             (mergeTarget ? (
                               <p className={styles.meta}>
                                 Merging into <strong>{mergeTarget.title}</strong>{' '}
-                                <button type="button" className={styles.changeTarget} onClick={() => setMergeTarget(null)}>
+                                <button
+                                  type="button"
+                                  className={styles.changeTarget}
+                                  onClick={() => setMergeTarget(null)}
+                                >
                                   change
                                 </button>
                               </p>
@@ -190,7 +194,11 @@ export default function AdminSubmissions() {
                             </p>
                           )}
                           <div className={styles.reviewActions}>
-                            <button type="button" className={styles.cancelLink} onClick={cancelAction}>
+                            <button
+                              type="button"
+                              className={styles.cancelLink}
+                              onClick={cancelAction}
+                            >
                               Cancel
                             </button>
                             <button
@@ -199,7 +207,9 @@ export default function AdminSubmissions() {
                               onClick={confirmAction}
                               disabled={isPending || (activeAction === 'MERGED' && !mergeTarget)}
                             >
-                              {isPending ? 'Saving...' : `Confirm ${(activeAction ?? '').toLowerCase()}`}
+                              {isPending
+                                ? 'Saving...'
+                                : `Confirm ${(activeAction ?? '').toLowerCase()}`}
                             </button>
                           </div>
                         </div>

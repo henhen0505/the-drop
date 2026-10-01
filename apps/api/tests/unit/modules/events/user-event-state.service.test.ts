@@ -30,7 +30,8 @@ function useFakeDb(results: unknown[]): void {
   ops = fake.ops;
   const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
   for (const method of ['select', 'insert', 'delete'] as const) {
-    vi.mocked(db[method]).mockImplementation(((...args: unknown[]) => target[method]?.(...args)) as never);
+    vi.mocked(db[method]).mockImplementation(((...args: unknown[]) =>
+      target[method]?.(...args)) as never);
   }
 }
 
@@ -86,7 +87,11 @@ describe('setEventState', () => {
     expect(result).toEqual({ eventId: EVENT_ID, state: 'GOING', updatedAt });
 
     const [insert] = insertsInto(ops, userEventStates);
-    expect(stepArg(insert!, 'values')).toEqual({ userId: USER_ID, eventId: EVENT_ID, state: 'GOING' });
+    expect(stepArg(insert!, 'values')).toEqual({
+      userId: USER_ID,
+      eventId: EVENT_ID,
+      state: 'GOING',
+    });
     const conflict = stepArg(insert!, 'onConflictDoUpdate') as {
       target: unknown[];
       set: { state: string; updatedAt: Date };
@@ -97,7 +102,10 @@ describe('setEventState', () => {
   });
 
   it('changes an existing state instead of failing (same call, different state)', async () => {
-    useFakeDb([[{ id: EVENT_ID }], [{ eventId: EVENT_ID, state: 'ATTENDED', updatedAt: new Date() }]]);
+    useFakeDb([
+      [{ id: EVENT_ID }],
+      [{ eventId: EVENT_ID, state: 'ATTENDED', updatedAt: new Date() }],
+    ]);
 
     const result = await setEventState(USER_ID, EVENT_ID, 'ATTENDED');
 
@@ -202,7 +210,9 @@ describe('listMyRaves', () => {
           timezone: 'America/New_York',
           imageUrl: null,
           venue: { name: 'Brooklyn Mirage', city: 'Brooklyn' },
-          artists: [{ id: 'a1', name: 'Knock2', slug: 'knock2', imageUrl: null, isHeadliner: true }],
+          artists: [
+            { id: 'a1', name: 'Knock2', slug: 'knock2', imageUrl: null, isHeadliner: true },
+          ],
         },
         state: 'GOING',
         updatedAt: new Date('2026-09-20T12:00:00Z'),
@@ -261,12 +271,16 @@ describe('listMyRaves', () => {
   it('rejects a malformed cursor', async () => {
     useFakeDb([[]]);
 
-    await expect(listMyRaves(USER_ID, { cursor: 'not-a-cursor' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(listMyRaves(USER_ID, { cursor: 'not-a-cursor' })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
     await expect(
       listMyRaves(USER_ID, { cursor: encodeCursor({ startsAt: 'nope', id: EVENT_ID }) }),
     ).rejects.toBeInstanceOf(ValidationError);
     await expect(
-      listMyRaves(USER_ID, { cursor: encodeCursor({ startsAt: '2026-10-17T22:00:00.000Z', id: 'x' }) }),
+      listMyRaves(USER_ID, {
+        cursor: encodeCursor({ startsAt: '2026-10-17T22:00:00.000Z', id: 'x' }),
+      }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(db.select).not.toHaveBeenCalled();
   });

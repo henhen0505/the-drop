@@ -32,7 +32,13 @@ describe('triggerSync', () => {
     vi.mocked(isTicketmasterConfigured).mockReturnValue(true);
     let syncResolved = false;
     vi.mocked(syncService.syncTicketmaster).mockImplementation(
-      () => new Promise((resolve) => setImmediate(() => { syncResolved = true; resolve({ eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 0 }); })),
+      () =>
+        new Promise((resolve) =>
+          setImmediate(() => {
+            syncResolved = true;
+            resolve({ eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 0 });
+          }),
+        ),
     );
     const res = mockRes();
     const next = vi.fn();

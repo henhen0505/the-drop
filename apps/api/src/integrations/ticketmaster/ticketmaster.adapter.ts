@@ -49,7 +49,9 @@ export interface FetchAllEventsParams {
   endDateTime: string;
 }
 
-export async function fetchAllEvents(params: FetchAllEventsParams): Promise<TicketmasterEventRaw[]> {
+export async function fetchAllEvents(
+  params: FetchAllEventsParams,
+): Promise<TicketmasterEventRaw[]> {
   const size = DEFAULT_PAGE_SIZE;
   const results: TicketmasterEventRaw[] = [];
   let page = 0;

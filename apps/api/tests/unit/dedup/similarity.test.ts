@@ -35,6 +35,8 @@ describe('trigramSimilarity', () => {
   });
 
   it('is symmetric', () => {
-    expect(trigramSimilarity('knock2', 'knock2 nyc')).toBe(trigramSimilarity('knock2 nyc', 'knock2'));
+    expect(trigramSimilarity('knock2', 'knock2 nyc')).toBe(
+      trigramSimilarity('knock2 nyc', 'knock2'),
+    );
   });
 });

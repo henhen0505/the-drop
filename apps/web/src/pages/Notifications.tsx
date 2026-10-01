@@ -58,7 +58,9 @@ export default function Notifications() {
       ) : notifications.length === 0 ? (
         <EmptyState
           title="No notifications"
-          description={unreadOnly ? "You're all caught up." : "You don't have any notifications yet."}
+          description={
+            unreadOnly ? "You're all caught up." : "You don't have any notifications yet."
+          }
         />
       ) : (
         <>

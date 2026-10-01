@@ -63,10 +63,7 @@ const UUID_CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  * Decodes a keyset cursor made of an ISO timestamp under `field` plus a UUID `id`,
  * rejecting anything else with a 400 instead of letting it reach a query.
  */
-export function decodeTimestampIdCursor(
-  cursor: string,
-  field: string,
-): { at: string; id: string } {
+export function decodeTimestampIdCursor(cursor: string, field: string): { at: string; id: string } {
   const decoded = decodeCursor(cursor);
   const at = decoded[field];
   const id = decoded.id;

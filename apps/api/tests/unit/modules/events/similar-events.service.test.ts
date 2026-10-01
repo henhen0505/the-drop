@@ -22,7 +22,8 @@ function useFakeDb(results: unknown[]): void {
   const fake = createFakeTx(results);
   ops = fake.ops;
   const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
-  vi.mocked(db.select).mockImplementation(((...args: unknown[]) => target.select?.(...args)) as never);
+  vi.mocked(db.select).mockImplementation(((...args: unknown[]) =>
+    target.select?.(...args)) as never);
 }
 
 function render(op: RecordedOp | undefined, step: string): { sql: string; params: unknown[] } {
@@ -184,7 +185,7 @@ describe('getSimilarEvents', () => {
     expect(db.select).toHaveBeenCalledTimes(6);
   });
 
-  it('includes the signed-in user\'s own state for each event', async () => {
+  it("includes the signed-in user's own state for each event", async () => {
     useFakeDb([
       [{ id: TARGET_ID }],
       [{ artistId: 'a1' }],

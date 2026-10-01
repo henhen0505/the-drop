@@ -51,7 +51,11 @@ describe('ticketmaster client', () => {
   });
 
   it('includes the apikey query param', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ page: { size: 1, totalElements: 0, totalPages: 0, number: 0 } }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ page: { size: 1, totalElements: 0, totalPages: 0, number: 0 } }),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     const { tmFetch } = await loadClient();
@@ -66,7 +70,9 @@ describe('ticketmaster client', () => {
     vi.useFakeTimers();
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(jsonResponse({ page: { size: 1, totalElements: 0, totalPages: 0, number: 0 } }));
+      .mockResolvedValue(
+        jsonResponse({ page: { size: 1, totalElements: 0, totalPages: 0, number: 0 } }),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     const { tmFetch } = await loadClient();

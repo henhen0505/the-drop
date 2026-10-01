@@ -79,9 +79,9 @@ describe('lastfm adapter', () => {
   });
 
   it('handles a single tag returned as an object instead of an array', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse(makeArtistInfo({ tags: { tag: { name: 'techno' } } })),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeArtistInfo({ tags: { tag: { name: 'techno' } } })));
     vi.stubGlobal('fetch', fetchMock);
 
     const { getArtistInfo } = await loadAdapter();
@@ -91,9 +91,11 @@ describe('lastfm adapter', () => {
   });
 
   it('handles a single similar artist returned as an object instead of an array', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse(makeArtistInfo({ similar: { artist: { name: 'Bicep' } } })),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(makeArtistInfo({ similar: { artist: { name: 'Bicep' } } })),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     const { getArtistInfo } = await loadAdapter();
@@ -103,9 +105,9 @@ describe('lastfm adapter', () => {
   });
 
   it('returns null bio when no bio summary is present', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse(makeArtistInfo({ bio: undefined })),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeArtistInfo({ bio: undefined })));
     vi.stubGlobal('fetch', fetchMock);
 
     const { getArtistInfo } = await loadAdapter();

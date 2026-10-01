@@ -50,7 +50,9 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
-  verifyAccessToken: vi.fn().mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
+  verifyAccessToken: vi
+    .fn()
+    .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
   generateCsrfToken: vi.fn(),
 }));
 
@@ -286,9 +288,7 @@ describe('GET /api/v1/events', () => {
 
     await supertest(app).get('/api/v1/events');
 
-    expect(eventService.listEvents).toHaveBeenCalledWith(
-      expect.objectContaining({ sort: 'date' }),
-    );
+    expect(eventService.listEvents).toHaveBeenCalledWith(expect.objectContaining({ sort: 'date' }));
   });
 
   it('normalizes a raw + in ageRestriction ("21 " becomes "21+")', async () => {

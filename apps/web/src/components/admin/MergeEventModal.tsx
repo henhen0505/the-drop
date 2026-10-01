@@ -33,7 +33,9 @@ const MERGEABLE_FIELDS: { field: MergeableEventField; label: string }[] = [
  */
 export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModalProps) {
   const [target, setTarget] = useState<AdminEventListItem | null>(null);
-  const [overrides, setOverrides] = useState<Partial<Record<MergeableEventField, 'keep' | 'merge'>>>({});
+  const [overrides, setOverrides] = useState<
+    Partial<Record<MergeableEventField, 'keep' | 'merge'>>
+  >({});
   const { mutate: mergeEvents, isPending, error } = useMergeEvents();
 
   function toggleField(field: MergeableEventField) {
@@ -76,8 +78,8 @@ export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModa
         ) : (
           <>
             <p className={styles.hint}>
-              Merging <strong>{target.title}</strong> into <strong>{keepEvent.title}</strong>. Toggle
-              a field to take its value from the merged-in event instead.
+              Merging <strong>{target.title}</strong> into <strong>{keepEvent.title}</strong>.
+              Toggle a field to take its value from the merged-in event instead.
             </p>
             <ul className={styles.fieldList}>
               {MERGEABLE_FIELDS.map(({ field, label }) => (
@@ -85,7 +87,9 @@ export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModa
                   <span>{label}</span>
                   <button
                     type="button"
-                    className={overrides[field] === 'merge' ? styles.mergeToggleActive : styles.mergeToggle}
+                    className={
+                      overrides[field] === 'merge' ? styles.mergeToggleActive : styles.mergeToggle
+                    }
                     onClick={() => toggleField(field)}
                   >
                     {overrides[field] === 'merge' ? 'Take from merged event' : 'Keep current'}

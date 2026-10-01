@@ -84,7 +84,7 @@ describe('convertSubmission', () => {
     });
   });
 
-  it('uses the chosen venue\'s name, city and state instead of the free-text fields', async () => {
+  it("uses the chosen venue's name, city and state instead of the free-text fields", async () => {
     const { tx, ops } = createFakeTx([
       [{ name: 'Brooklyn Mirage', city: 'Brooklyn', state: 'NY' }],
       [{ id: 'inc-1' }],
@@ -121,7 +121,12 @@ describe('convertSubmission', () => {
   });
 
   it('passes a review-band outcome straight through (no event yet, queued for an admin)', async () => {
-    const queued = { ...PROCESSED, decision: 'REVIEW' as const, reason: 'REVIEW_ONLY_MODE' as const, matchedEventId: null };
+    const queued = {
+      ...PROCESSED,
+      decision: 'REVIEW' as const,
+      reason: 'REVIEW_ONLY_MODE' as const,
+      matchedEventId: null,
+    };
     vi.mocked(processInTransaction).mockResolvedValue(queued);
     const { tx } = createFakeTx([[{ id: 'inc-1' }]]);
 
@@ -129,7 +134,12 @@ describe('convertSubmission', () => {
   });
 
   it('throws when the pipeline did not process the row, so the caller rolls back', async () => {
-    vi.mocked(processInTransaction).mockResolvedValue({ ...PROCESSED, status: 'SKIPPED', decision: null, matchedEventId: null });
+    vi.mocked(processInTransaction).mockResolvedValue({
+      ...PROCESSED,
+      status: 'SKIPPED',
+      decision: null,
+      matchedEventId: null,
+    });
     const { tx } = createFakeTx([[{ id: 'inc-1' }]]);
 
     await expect(convertSubmission(tx, submission())).rejects.toThrow(/was not processed/);
@@ -172,7 +182,11 @@ describe('mergeSubmissionIntoEvent', () => {
   it('passes the chosen venue through as the resolved venue', async () => {
     const { tx } = createFakeTx([[{ name: 'Brooklyn Mirage', city: 'Brooklyn', state: 'NY' }]]);
 
-    await mergeSubmissionIntoEvent(tx, submission({ venueId: VENUE_ID, venueNameRaw: null }), EVENT_ID);
+    await mergeSubmissionIntoEvent(
+      tx,
+      submission({ venueId: VENUE_ID, venueNameRaw: null }),
+      EVENT_ID,
+    );
 
     expect(vi.mocked(mergeIntoEvent).mock.calls[0]?.[4]).toBe(VENUE_ID);
   });
