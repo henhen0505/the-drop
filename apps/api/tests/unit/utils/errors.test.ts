@@ -3,6 +3,7 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  RateLimitedError,
   UnauthorizedError,
   ValidationError,
 } from '../../../src/utils/errors';
@@ -17,6 +18,7 @@ describe('custom error classes', () => {
     expect(new ForbiddenError()).toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(new NotFoundError()).toMatchObject({ statusCode: 404, code: 'NOT_FOUND' });
     expect(new ConflictError('duplicate')).toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    expect(new RateLimitedError()).toMatchObject({ statusCode: 429, code: 'RATE_LIMITED' });
   });
 
   it('carries optional details through to the instance', () => {

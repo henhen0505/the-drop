@@ -64,3 +64,12 @@ export class NotImplementedError extends AppError {
     super(message, details);
   }
 }
+
+export class RateLimitedError extends AppError {
+  readonly statusCode = 429;
+  readonly code = 'RATE_LIMITED';
+
+  constructor(message = 'Too many requests, please try again later', details?: unknown) {
+    super(message, details);
+  }
+}

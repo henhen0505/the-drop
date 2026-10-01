@@ -83,3 +83,15 @@ describe('GET /api/v1/health', () => {
     expect(response.body).toEqual({ status: 'ok' });
   });
 });
+
+describe('unmatched routes', () => {
+  it('returns the standard 404 error envelope instead of the Express default', async () => {
+    const app = createApp();
+    const response = await supertest(app).get('/api/v1/bogus-route-that-does-not-exist');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Route not found' },
+    });
+  });
+});

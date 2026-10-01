@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { config } from './config/index';
 import { requestLogger } from './middleware/request-logger';
 import { unauthenticatedRateLimit } from './middleware/rate-limit';
+import { notFoundHandler } from './middleware/not-found';
 import { errorHandler } from './middleware/error-handler';
 import { authRouter } from './modules/auth/auth.router';
 import { userRouter } from './modules/users/user.router';
@@ -51,6 +52,9 @@ export function createApp(): Express {
   // Mounted after the more specific /admin/* prefixes above so Express's registration-order matching
   // doesn't let this broader /admin prefix shadow them.
   app.use('/api/v1/admin', syncRouter);
+
+  // Unmatched routes get the JSON error envelope, not Express's HTML 404.
+  app.use(notFoundHandler);
 
   // Must be registered last: Express only treats a 4-arg middleware as
   // an error handler.
