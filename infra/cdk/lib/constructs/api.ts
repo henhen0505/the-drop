@@ -71,7 +71,7 @@ export class ApiConstruct extends Construct {
       // Verify the current stack name with `aws elasticbeanstalk
       // list-available-solution-stacks` before deploying -- these strings
       // are periodically retired by AWS.
-      solutionStackName: '64bit Amazon Linux 2023 v4.3.4 running Docker',
+      solutionStackName: '64bit Amazon Linux 2023 v4.13.9 running Docker',
       optionSettings: [
         {
           namespace: 'aws:autoscaling:launchconfiguration',
