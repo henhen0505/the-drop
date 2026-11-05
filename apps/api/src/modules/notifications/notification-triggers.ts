@@ -6,16 +6,20 @@ import { eventArtists, events } from '../../db/schema/events';
 import { notificationPreferences, notifications } from '../../db/schema/notifications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { userArtistFollows, userEventStates } from '../../db/schema/user-event-states';
+import { dedupKeys } from './notification-keys';
 
 // Every interval below is a hardcoded literal (e.g. interval '20 minutes'), never a ${} interpolation:
 // a ${} placed inside a quoted SQL string literal becomes a bind placeholder INSIDE the quotes, which
 // Postgres cannot parse as part of the literal. Same rule applies in stale-detection.ts / artist-refresh.ts.
 const ACTIVE_USER_EVENT_STATES = ['INTERESTED', 'GOING', 'HAVE_TICKET'] as const;
 
+// Bind params per row is 6, so 1,000 rows stays far below the 65,535 limit.
+const INSERT_CHUNK_SIZE = 1000;
+
 interface Candidate {
   userId: string;
-  entityId: string;
   type: NotificationType;
+  dedupKey: string;
   title: string;
   body: string | null;
   data: Record<string, unknown>;
@@ -42,26 +46,28 @@ async function fetchPreferenceMap(userIds: string[]): Promise<Map<string, Prefer
   const ids = [...new Set(userIds)];
   if (ids.length === 0) return map;
 
-  const rows = await db
-    .select({
-      userId: notificationPreferences.userId,
-      eventTomorrow: notificationPreferences.eventTomorrow,
-      eventCancelled: notificationPreferences.eventCancelled,
-      eventRescheduled: notificationPreferences.eventRescheduled,
-      artistNewEvent: notificationPreferences.artistNewEvent,
-      submissionUpdates: notificationPreferences.submissionUpdates,
-    })
-    .from(notificationPreferences)
-    .where(inArray(notificationPreferences.userId, ids));
+  for (let i = 0; i < ids.length; i += INSERT_CHUNK_SIZE) {
+    const rows = await db
+      .select({
+        userId: notificationPreferences.userId,
+        eventTomorrow: notificationPreferences.eventTomorrow,
+        eventCancelled: notificationPreferences.eventCancelled,
+        eventRescheduled: notificationPreferences.eventRescheduled,
+        artistNewEvent: notificationPreferences.artistNewEvent,
+        submissionUpdates: notificationPreferences.submissionUpdates,
+      })
+      .from(notificationPreferences)
+      .where(inArray(notificationPreferences.userId, ids.slice(i, i + INSERT_CHUNK_SIZE)));
 
-  for (const row of rows) {
-    map.set(row.userId, {
-      eventTomorrow: row.eventTomorrow,
-      eventCancelled: row.eventCancelled,
-      eventRescheduled: row.eventRescheduled,
-      artistNewEvent: row.artistNewEvent,
-      submissionUpdates: row.submissionUpdates,
-    });
+    for (const row of rows) {
+      map.set(row.userId, {
+        eventTomorrow: row.eventTomorrow,
+        eventCancelled: row.eventCancelled,
+        eventRescheduled: row.eventRescheduled,
+        artistNewEvent: row.artistNewEvent,
+        submissionUpdates: row.submissionUpdates,
+      });
+    }
   }
   return map;
 }
@@ -70,94 +76,40 @@ function preferenceFor(map: Map<string, PreferenceRow>, userId: string): Prefere
   return map.get(userId) ?? DEFAULT_PREFERENCES;
 }
 
-/** Dedupes candidates by (userId, entityId), keeping whichever one was encountered first. */
-function dedupeByUserAndEntity<T extends { userId: string; entityId: string }>(
-  candidates: T[],
-): T[] {
-  const byKey = new Map<string, T>();
+/** Keeps the first candidate per (userId, dedupKey); a repeated key in one INSERT would be skipped anyway. */
+function dedupeByKey(candidates: Candidate[]): Candidate[] {
+  const byKey = new Map<string, Candidate>();
   for (const candidate of candidates) {
-    const key = `${candidate.userId}:${candidate.entityId}`;
+    const key = `${candidate.userId}|${candidate.dedupKey}`;
     if (!byKey.has(key)) byKey.set(key, candidate);
   }
   return [...byKey.values()];
 }
 
-function entityIdExpr(entityKeyField: 'eventId' | 'submissionId') {
-  return entityKeyField === 'eventId'
-    ? sql<string>`${notifications.data} ->> 'eventId'`
-    : sql<string>`${notifications.data} ->> 'submissionId'`;
-}
-
-/** One exclusion-set query per scan: existing notifications of this type for these candidate entities. */
-async function filterAlreadyNotified<T extends { userId: string; entityId: string }>(
-  type: NotificationType,
-  candidates: T[],
-  entityKeyField: 'eventId' | 'submissionId',
-): Promise<T[]> {
-  if (candidates.length === 0) return candidates;
-
-  const ids = [...new Set(candidates.map((candidate) => candidate.entityId))];
-  const idExpr = entityIdExpr(entityKeyField);
-  const rows = await db
-    .select({ userId: notifications.userId, entityId: idExpr })
-    .from(notifications)
-    .where(and(eq(notifications.type, type), inArray(idExpr, ids)));
-
-  const alreadyNotified = new Set(rows.map((row) => `${row.userId}:${row.entityId}`));
-  return candidates.filter(
-    (candidate) => !alreadyNotified.has(`${candidate.userId}:${candidate.entityId}`),
-  );
-}
-
-/**
- * EVENT_TOMORROW-only idempotency check: matches on (userId, eventId, eventDate) rather than
- * (userId, eventId) alone. Without the date, a rescheduled event's new "tomorrow" notification
- * is silently dropped because a notification for that (userId, eventId) pair already exists from
- * the original date -- see notification-triggers.test.ts for the reschedule regression case.
- */
-async function filterAlreadyNotifiedForDate<
-  T extends { userId: string; entityId: string; eventDate: string },
->(candidates: T[]): Promise<T[]> {
-  if (candidates.length === 0) return candidates;
-
-  const ids = [...new Set(candidates.map((candidate) => candidate.entityId))];
-  const idExpr = entityIdExpr('eventId');
-  const rows = await db
-    .select({
-      userId: notifications.userId,
-      entityId: idExpr,
-      eventDate: sql<string | null>`${notifications.data} ->> 'eventDate'`,
-    })
-    .from(notifications)
-    .where(and(eq(notifications.type, 'EVENT_TOMORROW'), inArray(idExpr, ids)));
-
-  const alreadyNotified = new Set(
-    rows.map((row) => `${row.userId}:${row.entityId}:${row.eventDate ?? ''}`),
-  );
-  return candidates.filter(
-    (candidate) =>
-      !alreadyNotified.has(`${candidate.userId}:${candidate.entityId}:${candidate.eventDate}`),
-  );
-}
-
 async function insertNotifications(candidates: Candidate[]): Promise<number> {
-  if (candidates.length === 0) return 0;
+  const deduped = dedupeByKey(candidates);
 
-  // A conflict here means an overlapping scan beat us past the check above; skip it, don't throw.
-  const inserted = await db
-    .insert(notifications)
-    .values(
-      candidates.map((candidate) => ({
-        userId: candidate.userId,
-        type: candidate.type,
-        title: candidate.title,
-        body: candidate.body,
-        data: candidate.data,
-      })),
-    )
-    .onConflictDoNothing()
-    .returning({ id: notifications.id });
-  return inserted.length;
+  // The unique (user_id, dedup_key) index makes this the idempotency check: already-notified rows
+  // conflict and are skipped. Chunked to stay under Postgres's 65,535 bind-parameter limit.
+  let insertedCount = 0;
+  for (let i = 0; i < deduped.length; i += INSERT_CHUNK_SIZE) {
+    const inserted = await db
+      .insert(notifications)
+      .values(
+        deduped.slice(i, i + INSERT_CHUNK_SIZE).map((candidate) => ({
+          userId: candidate.userId,
+          type: candidate.type,
+          dedupKey: candidate.dedupKey,
+          title: candidate.title,
+          body: candidate.body,
+          data: candidate.data,
+        })),
+      )
+      .onConflictDoNothing({ target: [notifications.userId, notifications.dedupKey] })
+      .returning({ id: notifications.id });
+    insertedCount += inserted.length;
+  }
+  return insertedCount;
 }
 
 export async function scanEventTomorrow(): Promise<number> {
@@ -179,23 +131,20 @@ export async function scanEventTomorrow(): Promise<number> {
     );
 
   const prefs = await fetchPreferenceMap(rows.map((row) => row.userId));
-  const candidates = rows
+  const candidates: Candidate[] = rows
     .filter((row) => preferenceFor(prefs, row.userId).eventTomorrow)
     .map((row) => {
       const eventDate = row.startsAt.toISOString().slice(0, 10);
       return {
         userId: row.userId,
-        entityId: row.eventId,
-        eventDate,
-        type: 'EVENT_TOMORROW' as const,
+        ...dedupKeys.EVENT_TOMORROW({ eventId: row.eventId, eventDate }),
         title: `${row.title} is tomorrow`,
         body: null,
         data: { eventId: row.eventId, eventDate },
       };
     });
 
-  const filtered = await filterAlreadyNotifiedForDate(candidates);
-  return insertNotifications(filtered);
+  return insertNotifications(candidates);
 }
 
 export async function scanEventCancelled(): Promise<number> {
@@ -216,15 +165,13 @@ export async function scanEventCancelled(): Promise<number> {
     .filter((row) => preferenceFor(prefs, row.userId).eventCancelled)
     .map((row) => ({
       userId: row.userId,
-      entityId: row.eventId,
-      type: 'EVENT_CANCELLED',
+      ...dedupKeys.EVENT_CANCELLED({ eventId: row.eventId }),
       title: `${row.title} was cancelled`,
       body: null,
       data: { eventId: row.eventId },
     }));
 
-  const filtered = await filterAlreadyNotified('EVENT_CANCELLED', candidates, 'eventId');
-  return insertNotifications(filtered);
+  return insertNotifications(candidates);
 }
 
 /**
@@ -250,15 +197,13 @@ export async function scanEventRescheduled(): Promise<number> {
     .filter((row) => preferenceFor(prefs, row.userId).eventRescheduled)
     .map((row) => ({
       userId: row.userId,
-      entityId: row.eventId,
-      type: 'EVENT_RESCHEDULED',
+      ...dedupKeys.EVENT_RESCHEDULED({ eventId: row.eventId }),
       title: `${row.title} was postponed`,
       body: null,
       data: { eventId: row.eventId },
     }));
 
-  const filtered = await filterAlreadyNotified('EVENT_RESCHEDULED', candidates, 'eventId');
-  return insertNotifications(filtered);
+  return insertNotifications(candidates);
 }
 
 export async function scanArtistNewEvent(): Promise<number> {
@@ -286,20 +231,15 @@ export async function scanArtistNewEvent(): Promise<number> {
     .filter((row) => preferenceFor(prefs, row.userId).artistNewEvent)
     .map((row) => ({
       userId: row.userId,
-      entityId: row.eventId,
-      type: 'ARTIST_NEW_EVENT',
+      ...dedupKeys.ARTIST_NEW_EVENT({ eventId: row.eventId }),
       title: `${row.artistName} just announced ${row.eventTitle}`,
       body: null,
       data: { eventId: row.eventId, artistId: row.artistId },
     }));
 
-  // A user following two artists on the same new event produces two join rows for that one
-  // user+event pair. Both would pass the idempotency check in the same pass (neither notification
-  // exists yet), so this dedup -- unlike the idempotency check, which only guards across runs --
-  // is what prevents a real duplicate within a single scan. Picks whichever matching artist came first.
-  const deduped = dedupeByUserAndEntity(candidates);
-  const filtered = await filterAlreadyNotified('ARTIST_NEW_EVENT', deduped, 'eventId');
-  return insertNotifications(filtered);
+  // A user following two artists on one new event yields two join rows with the same key;
+  // insertNotifications keeps the first.
+  return insertNotifications(candidates);
 }
 
 export async function scanSubmissionUpdates(): Promise<number> {
@@ -320,35 +260,26 @@ export async function scanSubmissionUpdates(): Promise<number> {
     );
 
   const prefs = await fetchPreferenceMap(rows.map((row) => row.userId));
-  // Each row is a distinct submission (the primary key), so this naturally yields at most one row
-  // per (userId, entityId) pair already -- no in-memory dedup needed here.
   const candidates: Candidate[] = rows
     .filter((row) => preferenceFor(prefs, row.userId).submissionUpdates)
     .map((row) => {
-      const type: NotificationType =
-        row.status === 'REJECTED' ? 'SUBMISSION_REJECTED' : 'SUBMISSION_APPROVED';
+      const rejected = row.status === 'REJECTED';
+      const keyed = rejected
+        ? dedupKeys.SUBMISSION_REJECTED({ submissionId: row.submissionId })
+        : dedupKeys.SUBMISSION_APPROVED({ submissionId: row.submissionId });
       const data = row.mergedEventId
         ? { submissionId: row.submissionId, eventId: row.mergedEventId }
         : { submissionId: row.submissionId };
       return {
         userId: row.userId,
-        entityId: row.submissionId,
-        type,
-        title:
-          type === 'SUBMISSION_REJECTED'
-            ? `Your submission "${row.eventTitle}" was not approved`
-            : `Your submission "${row.eventTitle}" is live`,
+        ...keyed,
+        title: rejected
+          ? `Your submission "${row.eventTitle}" was not approved`
+          : `Your submission "${row.eventTitle}" is live`,
         body: null,
         data,
       };
     });
 
-  const approved = candidates.filter((candidate) => candidate.type === 'SUBMISSION_APPROVED');
-  const rejected = candidates.filter((candidate) => candidate.type === 'SUBMISSION_REJECTED');
-  const [filteredApproved, filteredRejected] = await Promise.all([
-    filterAlreadyNotified('SUBMISSION_APPROVED', approved, 'submissionId'),
-    filterAlreadyNotified('SUBMISSION_REJECTED', rejected, 'submissionId'),
-  ]);
-
-  return insertNotifications([...filteredApproved, ...filteredRejected]);
+  return insertNotifications(candidates);
 }

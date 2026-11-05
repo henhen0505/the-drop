@@ -30,20 +30,23 @@ const dialect = new PgDialect();
 interface World {
   mainRows?: Record<string, unknown>[];
   prefsRows?: Record<string, unknown>[];
-  existingNotified?: Record<string, unknown>[];
+  // Keys the DB would reject via ON CONFLICT DO NOTHING.
+  conflictingKeys?: string[];
 }
 
 function world(w: World): OpResolver {
   return (op) => {
     if (op.root === 'insert' && tableOf(op) === notifications) {
-      // .returning() with no conflicts: one row back per inserted value.
+      // DO NOTHING returns no row for a conflicting dedupKey.
       const values = (stepArg(op, 'values') as Record<string, unknown>[] | undefined) ?? [];
-      return values.map((_, i) => ({ id: `fake-notification-${i}` }));
+      const conflicts = new Set(w.conflictingKeys ?? []);
+      return values
+        .filter((v) => !conflicts.has(v.dedupKey as string))
+        .map((_, i) => ({ id: `fake-notification-${i}` }));
     }
     if (op.root !== 'select') return undefined;
     const table = tableOf(op);
     if (table === notificationPreferences) return w.prefsRows ?? [];
-    if (table === notifications) return w.existingNotified ?? [];
     return w.mainRows ?? [];
   };
 }
@@ -88,6 +91,7 @@ describe('scanEventTomorrow', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'EVENT_TOMORROW',
+        dedupKey: 'EVENT_TOMORROW:ev1:2026-10-09',
         data: { eventId: 'ev1', eventDate: '2026-10-09' },
       }),
     ]);
@@ -108,7 +112,10 @@ describe('scanEventTomorrow', () => {
     await scanEventTomorrow();
 
     const op = insertOp();
-    expect(op?.steps.some((step) => step.name === 'onConflictDoNothing')).toBe(true);
+    expect(op && stepArg(op, 'onConflictDoNothing')).toEqual({
+      target: [notifications.userId, notifications.dedupKey],
+    });
+    expect(ops.some((o) => o.root === 'select' && tableOf(o) === notifications)).toBe(false);
   });
 
   it('skips a user who has turned the eventTomorrow preference off', async () => {
@@ -149,19 +156,18 @@ describe('scanEventTomorrow', () => {
           startsAt: new Date('2026-10-09T20:00:00Z'),
         },
       ],
-      existingNotified: [{ userId: 'u1', entityId: 'ev1', eventDate: '2026-10-09' }],
+      conflictingKeys: ['EVENT_TOMORROW:ev1:2026-10-09'],
     });
 
     const count = await scanEventTomorrow();
 
     expect(count).toBe(0);
-    expect(ops.some((op) => op.root === 'insert')).toBe(false);
+    expect(insertsInto(ops, notifications)).toHaveLength(1);
   });
 
   it('does not suppress a rescheduled event whose startsAt date has changed', async () => {
     // Original notification was sent for the event's original Oct 9 startsAt. The event was then
-    // postponed to Oct 20, so it is a fresh candidate for Oct 19's "tomorrow" scan and must not be
-    // dropped just because (userId, eventId) already has a notification on record.
+    // postponed to Oct 20; the key includes the date, so the old Oct 9 key must not collide.
     useWorld({
       mainRows: [
         {
@@ -171,7 +177,7 @@ describe('scanEventTomorrow', () => {
           startsAt: new Date('2026-10-20T20:00:00Z'),
         },
       ],
-      existingNotified: [{ userId: 'u1', entityId: 'ev1', eventDate: '2026-10-09' }],
+      conflictingKeys: ['EVENT_TOMORROW:ev1:2026-10-09'],
     });
 
     const count = await scanEventTomorrow();
@@ -181,6 +187,7 @@ describe('scanEventTomorrow', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'EVENT_TOMORROW',
+        dedupKey: 'EVENT_TOMORROW:ev1:2026-10-20',
         data: { eventId: 'ev1', eventDate: '2026-10-20' },
       }),
     ]);
@@ -199,20 +206,60 @@ describe('scanEventCancelled', () => {
 
     expect(count).toBe(1);
     expect(insertedValues()).toEqual([
-      expect.objectContaining({ userId: 'u1', type: 'EVENT_CANCELLED', data: { eventId: 'ev1' } }),
+      expect.objectContaining({
+        userId: 'u1',
+        type: 'EVENT_CANCELLED',
+        dedupKey: 'EVENT_CANCELLED:ev1',
+        data: { eventId: 'ev1' },
+      }),
     ]);
   });
 
   it('skips a candidate that already has a matching notification', async () => {
     useWorld({
       mainRows: [{ userId: 'u1', eventId: 'ev1', title: 'Knock2 Live' }],
-      existingNotified: [{ userId: 'u1', entityId: 'ev1' }],
+      conflictingKeys: ['EVENT_CANCELLED:ev1'],
     });
 
     const count = await scanEventCancelled();
 
     expect(count).toBe(0);
-    expect(ops.some((op) => op.root === 'insert')).toBe(false);
+    expect(insertsInto(ops, notifications)).toHaveLength(1);
+  });
+
+  it('skips a user who has turned the eventCancelled preference off but still notifies an opted-in user', async () => {
+    useWorld({
+      mainRows: [
+        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live' },
+        { userId: 'u2', eventId: 'ev1', title: 'Knock2 Live' },
+      ],
+      prefsRows: [
+        {
+          userId: 'u1',
+          eventTomorrow: true,
+          eventCancelled: false,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+        {
+          userId: 'u2',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+      ],
+    });
+
+    const count = await scanEventCancelled();
+
+    expect(count).toBe(1);
+    const values = insertedValues();
+    expect(values).toHaveLength(1);
+    expect(values[0]).toMatchObject({ userId: 'u2' });
+    expect(values.some((v) => v.userId === 'u1')).toBe(false);
   });
 });
 
@@ -242,9 +289,45 @@ describe('scanEventRescheduled', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'EVENT_RESCHEDULED',
+        dedupKey: 'EVENT_RESCHEDULED:ev1',
         data: { eventId: 'ev1' },
       }),
     ]);
+  });
+
+  it('skips a user who has turned the eventRescheduled preference off but still notifies an opted-in user', async () => {
+    useWorld({
+      mainRows: [
+        { userId: 'u1', eventId: 'ev1', title: 'Knock2 Live' },
+        { userId: 'u2', eventId: 'ev1', title: 'Knock2 Live' },
+      ],
+      prefsRows: [
+        {
+          userId: 'u1',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: false,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+        {
+          userId: 'u2',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+      ],
+    });
+
+    const count = await scanEventRescheduled();
+
+    expect(count).toBe(1);
+    const values = insertedValues();
+    expect(values).toHaveLength(1);
+    expect(values[0]).toMatchObject({ userId: 'u2' });
+    expect(values.some((v) => v.userId === 'u1')).toBe(false);
   });
 });
 
@@ -273,6 +356,7 @@ describe('scanArtistNewEvent', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'ARTIST_NEW_EVENT',
+        dedupKey: 'ARTIST_NEW_EVENT:ev1',
         data: { eventId: 'ev1', artistId: 'a1' },
       }),
     ]);
@@ -303,7 +387,59 @@ describe('scanArtistNewEvent', () => {
     expect(count).toBe(1);
     const values = insertedValues();
     expect(values).toHaveLength(1);
-    expect(values[0]).toMatchObject({ userId: 'u1', data: { eventId: 'ev1' } });
+    expect(values[0]).toMatchObject({
+      userId: 'u1',
+      dedupKey: 'ARTIST_NEW_EVENT:ev1',
+      title: 'Knock2 just announced Knock2 b2b Subtronics',
+    });
+    expect(insertsInto(ops, notifications)).toHaveLength(1);
+  });
+
+  it('skips a user who has turned the artistNewEvent preference off but still notifies an opted-in user', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          eventTitle: 'Knock2 Live',
+          artistId: 'a1',
+          artistName: 'Knock2',
+        },
+        {
+          userId: 'u2',
+          eventId: 'ev1',
+          eventTitle: 'Knock2 Live',
+          artistId: 'a1',
+          artistName: 'Knock2',
+        },
+      ],
+      prefsRows: [
+        {
+          userId: 'u1',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: false,
+          submissionUpdates: true,
+        },
+        {
+          userId: 'u2',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+      ],
+    });
+
+    const count = await scanArtistNewEvent();
+
+    expect(count).toBe(1);
+    const values = insertedValues();
+    expect(values).toHaveLength(1);
+    expect(values[0]).toMatchObject({ userId: 'u2' });
+    expect(values.some((v) => v.userId === 'u1')).toBe(false);
   });
 });
 
@@ -332,6 +468,7 @@ describe('scanSubmissionUpdates', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'SUBMISSION_APPROVED',
+        dedupKey: 'SUBMISSION_APPROVED:sub1',
         data: { submissionId: 'sub1', eventId: 'ev1' },
       }),
     ]);
@@ -357,8 +494,118 @@ describe('scanSubmissionUpdates', () => {
       expect.objectContaining({
         userId: 'u1',
         type: 'SUBMISSION_REJECTED',
+        dedupKey: 'SUBMISSION_REJECTED:sub1',
         data: { submissionId: 'sub1' },
       }),
     ]);
+  });
+
+  it('skips a user who has turned the submissionUpdates preference off but still notifies an opted-in user', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          submissionId: 'sub1',
+          status: 'MERGED',
+          eventTitle: 'Knock2 Live',
+          mergedEventId: 'ev1',
+        },
+        {
+          userId: 'u2',
+          submissionId: 'sub2',
+          status: 'MERGED',
+          eventTitle: 'Knock2 Live',
+          mergedEventId: 'ev1',
+        },
+      ],
+      prefsRows: [
+        {
+          userId: 'u1',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: false,
+        },
+        {
+          userId: 'u2',
+          eventTomorrow: true,
+          eventCancelled: true,
+          eventRescheduled: true,
+          artistNewEvent: true,
+          submissionUpdates: true,
+        },
+      ],
+    });
+
+    const count = await scanSubmissionUpdates();
+
+    expect(count).toBe(1);
+    const values = insertedValues();
+    expect(values).toHaveLength(1);
+    expect(values[0]).toMatchObject({ userId: 'u2' });
+    expect(values.some((v) => v.userId === 'u1')).toBe(false);
+  });
+});
+
+describe('insertNotifications chunking', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('splits more than 1000 candidates across inserts and sums the inserted counts', async () => {
+    const mainRows = Array.from({ length: 2500 }, (_, i) => ({
+      userId: `u${i}`,
+      eventId: 'ev1',
+      title: 'Knock2 Live',
+    }));
+    useWorld({ mainRows });
+
+    const count = await scanEventCancelled();
+
+    const inserts = insertsInto(ops, notifications);
+    expect(inserts).toHaveLength(3);
+    expect(inserts.map((op) => (stepArg(op, 'values') as unknown[]).length)).toEqual([
+      1000, 1000, 500,
+    ]);
+    expect(count).toBe(2500);
+  });
+
+  it('selects preferences for 2500 distinct users in chunks of 1000, 1000 and 500 ids', async () => {
+    const mainRows = Array.from({ length: 2500 }, (_, i) => ({
+      userId: `u${i}`,
+      eventId: 'ev1',
+      title: 'Knock2 Live',
+    }));
+    useWorld({ mainRows });
+
+    await scanEventCancelled();
+
+    const prefSelects = ops.filter(
+      (op) => op.root === 'select' && tableOf(op) === notificationPreferences,
+    );
+    expect(prefSelects).toHaveLength(3);
+    // The only bind params in the where clause are the inArray ids.
+    expect(prefSelects.map((op) => whereOf(op, dialect).params.length)).toEqual([1000, 1000, 500]);
+  });
+
+  it('dedupes a duplicate straddling the chunk boundary before chunking', async () => {
+    // Row 999 ends chunk 1 and row 1000 would start chunk 2; both are (u999, EVENT_CANCELLED:ev1).
+    const mainRows = Array.from({ length: 2500 }, (_, i) => ({
+      userId: i === 1000 ? 'u999' : `u${i}`,
+      eventId: 'ev1',
+      title: 'Knock2 Live',
+    }));
+    useWorld({ mainRows });
+
+    const count = await scanEventCancelled();
+
+    const inserts = insertsInto(ops, notifications);
+    const chunks = inserts.map((op) => stepArg(op, 'values') as Record<string, unknown>[]);
+    expect(chunks.map((c) => c.length)).toEqual([1000, 1000, 499]);
+    const all = chunks.flat();
+    expect(all.filter((v) => v.userId === 'u999')).toHaveLength(1);
+    expect(new Set(all.map((v) => v.userId)).size).toBe(2499);
+    expect(count).toBe(2499);
   });
 });

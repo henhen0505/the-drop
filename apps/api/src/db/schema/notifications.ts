@@ -1,4 +1,4 @@
-import { isNull, sql } from 'drizzle-orm';
+import { isNull } from 'drizzle-orm';
 import {
   boolean,
   index,
@@ -22,6 +22,7 @@ export const notifications = pgTable(
     type: notificationTypeEnum('type').notNull(),
     title: text('title').notNull(),
     body: text('body'),
+    dedupKey: text('dedup_key').notNull(),
     data: jsonb('data'), // e.g. { "eventId": "...", "artistId": "..." }
     readAt: timestamp('read_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -29,30 +30,8 @@ export const notifications = pgTable(
   (table) => [
     index('idx_notifications_user').on(table.userId, table.createdAt.desc()),
     index('idx_notifications_unread').on(table.userId).where(isNull(table.readAt)),
-    // DB-level backstop to the SELECT-then-INSERT dedup in notification-triggers.ts. One index
-    // per type because each type's natural key lives under different `data` keys. The type
-    // literal is written inline, not via eq(): eq() binds it as $1, and a CREATE INDEX ... WHERE
-    // in a static migration has no parameter to bind, so the migration fails to apply.
-    uniqueIndex('idx_notifications_unique_event_tomorrow')
-      .on(table.userId, sql`(${table.data} ->> 'eventId')`, sql`(${table.data} ->> 'eventDate')`)
-      .where(sql`${table.type} = 'EVENT_TOMORROW'`),
-    uniqueIndex('idx_notifications_unique_event_cancelled')
-      .on(table.userId, sql`(${table.data} ->> 'eventId')`)
-      .where(sql`${table.type} = 'EVENT_CANCELLED'`),
-    uniqueIndex('idx_notifications_unique_event_rescheduled')
-      .on(table.userId, sql`(${table.data} ->> 'eventId')`)
-      .where(sql`${table.type} = 'EVENT_RESCHEDULED'`),
-    // No artistId: the app dedupes to one notification per user+event, whichever followed
-    // artist triggered it, so two racing scans can pick different artists for the same event.
-    uniqueIndex('idx_notifications_unique_artist_new_event')
-      .on(table.userId, sql`(${table.data} ->> 'eventId')`)
-      .where(sql`${table.type} = 'ARTIST_NEW_EVENT'`),
-    uniqueIndex('idx_notifications_unique_submission_approved')
-      .on(table.userId, sql`(${table.data} ->> 'submissionId')`)
-      .where(sql`${table.type} = 'SUBMISSION_APPROVED'`),
-    uniqueIndex('idx_notifications_unique_submission_rejected')
-      .on(table.userId, sql`(${table.data} ->> 'submissionId')`)
-      .where(sql`${table.type} = 'SUBMISSION_REJECTED'`),
+    // Idempotency: notification-keys.ts builds the key per type, insert is ON CONFLICT DO NOTHING.
+    uniqueIndex('idx_notifications_user_dedup_key').on(table.userId, table.dedupKey),
   ],
 );
 

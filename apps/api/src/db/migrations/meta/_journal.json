@@ -43,6 +43,13 @@
       "when": 1790470983040,
       "tag": "0005_fast_lorna_dane",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1790876324438,
+      "tag": "0006_glossy_scorpion",
+      "breakpoints": true
     }
   ]
 }
