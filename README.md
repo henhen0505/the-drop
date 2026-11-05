@@ -18,16 +18,16 @@ An external-ID fast path handles re-syncs of known events in O(1), skipping scor
 
 ## Stack
 
-| Layer | Tech | Why |
-|-------|------|-----|
-| Backend | Node.js, Express, TypeScript | Domain logic (dedup, provenance, multi-source ingestion) is the complexity here, not the framework. Express iterates fastest for a solo developer. |
-| ORM | Drizzle | SQL-native TypeScript, no binary dependencies. Lets you drop to raw SQL for tsvector/pg_trgm queries without fighting the ORM. |
-| Database | PostgreSQL 16 | Full-text search (tsvector + ts_rank), trigram similarity (pg_trgm), JSONB provenance columns, advisory locks for concurrent dedup. |
-| Frontend | React, Vite, TypeScript | react-router-dom v6 (not v7), @tanstack/react-query v5, axios (interceptor model makes the 401-refresh-retry flow clean). CSS Modules + custom properties -- no Tailwind. |
-| Auth | Custom JWT | httpOnly/Secure/SameSite=Strict refresh cookies, in-memory access tokens (never localStorage), CSRF tokens, bcrypt-12, token rotation with reuse detection. No Passport.js -- two OAuth strategies don't justify the abstraction. |
-| Infra | AWS CDK | VPC, RDS, Elastic Beanstalk, S3+CloudFront, EventBridge + SQS. No Lambda -- a NAT Gateway ($32/mo) would be required for Lambda-in-VPC to reach the internet. Background jobs run on the EB instance via a long-polling SQS consumer (`apps/api/src/jobs/poller.ts`). |
-| Monorepo | Turborepo + npm workspaces | Build caching and task ordering on top of native workspaces. |
-| Module format | CommonJS | ESM broke drizzle-kit. Deliberate choice, not an oversight. |
+| Layer         | Tech                         | Why                                                                                                                                                                                                                                                                   |
+| ------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend       | Node.js, Express, TypeScript | Domain logic (dedup, provenance, multi-source ingestion) is the complexity here, not the framework. Express iterates fastest for a solo developer.                                                                                                                    |
+| ORM           | Drizzle                      | SQL-native TypeScript, no binary dependencies. Lets you drop to raw SQL for tsvector/pg_trgm queries without fighting the ORM.                                                                                                                                        |
+| Database      | PostgreSQL 16                | Full-text search (tsvector + ts_rank), trigram similarity (pg_trgm), JSONB provenance columns, advisory locks for concurrent dedup.                                                                                                                                   |
+| Frontend      | React, Vite, TypeScript      | react-router-dom v6 (not v7), @tanstack/react-query v5, axios (interceptor model makes the 401-refresh-retry flow clean). CSS Modules + custom properties -- no Tailwind.                                                                                             |
+| Auth          | Custom JWT                   | httpOnly/Secure/SameSite=Strict refresh cookies, in-memory access tokens (never localStorage), CSRF tokens, bcrypt-12, token rotation with reuse detection. No Passport.js -- two OAuth strategies don't justify the abstraction.                                     |
+| Infra         | AWS CDK                      | VPC, RDS, Elastic Beanstalk, S3+CloudFront, EventBridge + SQS. No Lambda -- a NAT Gateway ($32/mo) would be required for Lambda-in-VPC to reach the internet. Background jobs run on the EB instance via a long-polling SQS consumer (`apps/api/src/jobs/poller.ts`). |
+| Monorepo      | Turborepo + npm workspaces   | Build caching and task ordering on top of native workspaces.                                                                                                                                                                                                          |
+| Module format | CommonJS                     | ESM broke drizzle-kit. Deliberate choice, not an oversight.                                                                                                                                                                                                           |
 
 ## Project structure
 
@@ -86,6 +86,10 @@ npm run dev -w apps/api     # API on port 3000
 npm run dev -w apps/web     # Vite dev server
 ```
 
+### Deployment
+
+Not deployed yet. The CDK stack, GitHub Actions deploy workflow, and Elastic Beanstalk health check are in place; [docs/DEPLOY.md](docs/DEPLOY.md) is the step-by-step runbook for the first AWS deploy, including the secrets that have to be created by hand and the known risks to check beforehand.
+
 ### Other commands
 
 ```bash
@@ -97,15 +101,13 @@ npm test            # Run all test suites
 
 ## Tests
 
-986 tests (919 backend, 67 frontend), all passing. Both suites use Vitest.
+1,009 tests (942 backend, 67 frontend), all passing. Both suites use Vitest.
 
 ```
-@the-drop/api   84 test files   919 tests
+@the-drop/api   87 test files   942 tests
 @the-drop/web   19 test files    67 tests
 ```
 
 Nearly all tests run against **mocked dependencies** -- a fake Drizzle transaction object for the backend, axios-mock-adapter for the frontend. This is standard for unit/integration tests but does not prove the system works end-to-end against real infrastructure.
 
-The dedup pipeline, schema migrations, auth flow, full-text search, autocomplete, admin merge, and audit logging have been separately verified against a real running PostgreSQL instance. Two real bugs (port collision with a native Postgres install, a JWT_SECRET placeholder failing config validation) were found only through that live verification -- mocked tests could not have caught either.
-
-
+The dedup pipeline, schema migrations 0000-0004 (2026-09-22), auth flow, full-text search, autocomplete, admin merge, and audit logging have been separately verified against a real running PostgreSQL instance. Two real bugs (port collision with a native Postgres install, a JWT_SECRET placeholder failing config validation) were found only through that live verification -- mocked tests could not have caught either.
