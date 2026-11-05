@@ -19,12 +19,26 @@ on:
 
 jobs:
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # workflow_run's branches filter matches the head branch NAME, and a fork PR
+    # from a branch called main passes it. Only deploy runs triggered by a push
+    # to this repo, never by a pull_request or a fork.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    # Job level, so a skipped run never takes the lock from a real deploy.
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: prod
 
     steps:
+      # workflow_run runs against the default branch tip, so pin the checkout to
+      # the commit CI actually tested.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -45,6 +59,8 @@ jobs:
       # lifted to the top level where EB looks for them. The bucket name is
       # fixed by CDK (constructs/deploy-artifacts.ts), like the frontend bucket.
       - name: Deploy API to EB
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           zip -r deploy.zip package.json package-lock.json turbo.json tsconfig.json \
             packages/types apps/api \
@@ -52,23 +68,66 @@ jobs:
                'apps/api/.ebextensions/*' 'apps/api/Dockerfile'
           zip -j deploy.zip apps/api/Dockerfile
           (cd apps/api && zip -r ../../deploy.zip .ebextensions)
-          aws s3 cp deploy.zip s3://the-drop-deploy-artifacts-prod/api/${{ github.sha }}.zip
-          aws elasticbeanstalk create-application-version \
+          aws s3 cp deploy.zip "s3://the-drop-deploy-artifacts-prod/api/$SHA.zip"
+          # Re-runs: the label can already exist from an earlier attempt.
+          existing=$(aws elasticbeanstalk describe-application-versions \
             --application-name the-drop-api-prod \
-            --version-label ${{ github.sha }} \
-            --source-bundle S3Bucket=the-drop-deploy-artifacts-prod,S3Key=api/${{ github.sha }}.zip
+            --version-labels "$SHA" \
+            --query 'length(ApplicationVersions)' --output text)
+          if [ "$existing" = "0" ]; then
+            aws elasticbeanstalk create-application-version \
+              --application-name the-drop-api-prod \
+              --version-label "$SHA" \
+              --source-bundle "S3Bucket=the-drop-deploy-artifacts-prod,S3Key=api/$SHA.zip"
+          fi
           aws elasticbeanstalk update-environment \
             --environment-name the-drop-api-prod \
-            --version-label ${{ github.sha }}
+            --version-label "$SHA"
 
-      # Hashed assets get a 1-year immutable cache. index.html is uploaded
-      # last with max-age=0 so it never points at assets not yet uploaded.
+      # update-environment returns at once while EB is still building. Wait for
+      # the environment to be Ready on this version before touching the frontend,
+      # so the new SPA never runs against the old API. Polled by hand because
+      # 'aws elasticbeanstalk wait environment-updated' gives up after ~400 s.
+      - name: Wait for EB deployment
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for i in $(seq 1 80); do
+            row=$(aws elasticbeanstalk describe-environments \
+              --environment-names the-drop-api-prod \
+              --query 'Environments[0].[Status,VersionLabel,Health]' --output text)
+            echo "$row"
+            status=$(echo "$row" | cut -f1)
+            label=$(echo "$row" | cut -f2)
+            health=$(echo "$row" | cut -f3)
+            if [ "$status" = "Ready" ] && [ "$label" = "$SHA" ]; then
+              if [ "$health" = "Red" ]; then
+                echo "EB environment is Ready on $SHA but health is Red"
+                exit 1
+              fi
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Timed out after 20 minutes waiting for EB to deploy $SHA"
+          exit 1
+
+      # Vite emits content-hashed files only under assets/, so only those get the
+      # 1-year immutable cache. Everything else (favicon etc.) is unhashed and gets
+      # a 5-minute cache so changes show up without a CloudFront invalidation.
+      # Each --delete is scoped by path or --exclude to its own files, so neither
+      # sync removes the other's. Order: assets first, then other files, then
+      # index.html last so it never points at assets not yet uploaded.
       - name: Deploy frontend to S3
         run: |
+          aws s3 sync apps/web/dist/assets/ s3://the-drop-frontend-prod/assets/ \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable"
           aws s3 sync apps/web/dist/ s3://the-drop-frontend-prod/ \
             --delete \
-            --cache-control "public, max-age=31536000, immutable" \
-            --exclude "index.html"
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --cache-control "public, max-age=300"
           aws s3 cp apps/web/dist/index.html s3://the-drop-frontend-prod/index.html \
             --cache-control "public, max-age=0, must-revalidate"
 
