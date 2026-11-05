@@ -1,6 +1,6 @@
 import { createElement, useContext, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { AuthContext, type AuthContextValue } from '../store/auth';
+import { AuthContext, type AuthContextValue } from '../store/auth-context';
 
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);

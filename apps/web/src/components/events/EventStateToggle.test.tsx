@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import MockAdapter from 'axios-mock-adapter';
 import type { EventDetail } from '@the-drop/types';
 import { apiClient } from '../../services/api';
-import { AuthContext, type AuthContextValue } from '../../store/auth';
+import { AuthContext, type AuthContextValue } from '../../store/auth-context';
 import { EventStateToggle } from './EventStateToggle';
 
 const eventFixture: EventDetail = {

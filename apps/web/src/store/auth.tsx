@@ -1,20 +1,8 @@
-import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AuthResponse, AuthUser, GoogleAuthResponse, User } from '@the-drop/types';
 import { api, apiClient, CSRF_HEADER, refreshAccessToken } from '../services/api';
 import { clearTokens, getTokens, setTokens } from '../services/token-store';
-
-export interface AuthContextValue {
-  user: AuthUser | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName: string) => Promise<void>;
-  logout: () => Promise<void>;
-  refreshAuth: () => Promise<void>;
-  loginWithGoogle: (idToken: string) => Promise<{ isNewUser: boolean }>;
-}
-
-export const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+import { AuthContext, type AuthContextValue } from './auth-context';
 
 function toAuthUser(profile: User): AuthUser {
   return {
