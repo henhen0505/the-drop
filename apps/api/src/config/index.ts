@@ -40,10 +40,10 @@ const envSchema = z
     message: 'DEDUP_REVIEW_THRESHOLD must be lower than DEDUP_AUTO_MERGE_THRESHOLD',
     path: ['DEDUP_REVIEW_THRESHOLD'],
   })
-  // Without FRONTEND_URL, app.ts falls back to the `cors` default, which
-  // reflects any origin. Fine for local dev; in production, refuse to boot.
+  // Without FRONTEND_URL, app.ts sends no CORS headers. That is fine for
+  // same-origin setups, but production should state its origin: refuse to boot.
   .refine((e) => e.NODE_ENV !== 'production' || !!e.FRONTEND_URL, {
-    message: 'FRONTEND_URL is required in production (CORS would otherwise default to wide-open)',
+    message: 'FRONTEND_URL is required in production',
     path: ['FRONTEND_URL'],
   });
 

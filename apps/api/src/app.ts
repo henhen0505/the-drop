@@ -26,7 +26,8 @@ export function createApp(): Express {
   const app = express();
 
   app.use(helmet());
-  app.use(cors(config.frontendUrl ? { origin: config.frontendUrl, credentials: true } : undefined));
+  // Same-origin in every real setup (Vite proxy, CloudFront), so no FRONTEND_URL means no CORS headers.
+  app.use(cors({ origin: config.frontendUrl ?? false, credentials: true }));
   app.use(express.json());
   app.use(cookieParser());
   app.use(requestLogger);

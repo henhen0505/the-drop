@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import supertest from 'supertest';
 
+// Keep a local apps/api/.env from supplying FRONTEND_URL; these tests need it unset.
+vi.mock('dotenv/config', () => ({}));
+vi.hoisted(() => {
+  delete process.env.FRONTEND_URL;
+});
+
 vi.mock('../../src/modules/venues/venue.service', () => ({
   listVenues: vi.fn(),
   getVenue: vi.fn(),
@@ -93,5 +99,17 @@ describe('unmatched routes', () => {
     expect(response.body).toEqual({
       error: { code: 'NOT_FOUND', message: 'Route not found' },
     });
+  });
+});
+
+describe('CORS without FRONTEND_URL', () => {
+  it('sends no Access-Control-Allow-Origin header to a foreign origin', async () => {
+    const app = createApp();
+    const response = await supertest(app)
+      .get('/api/v1/health')
+      .set('Origin', 'https://evil.example');
+
+    expect(response.status).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
