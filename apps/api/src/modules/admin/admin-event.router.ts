@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth';
 import { requireRole } from '../../middleware/require-role';
+import { requireCurrentRole } from '../../middleware/require-current-role';
 import { validate } from '../../middleware/validate';
 import * as controller from './admin-event.controller';
 import {
@@ -13,7 +14,7 @@ import {
 
 export const adminEventRouter = Router();
 
-adminEventRouter.use(requireAuth, requireRole('ADMIN'));
+adminEventRouter.use(requireAuth, requireRole('ADMIN'), requireCurrentRole('ADMIN'));
 
 adminEventRouter.get('/', validate(listAdminEventsSchema), controller.listEvents);
 adminEventRouter.get('/:id', validate(deleteAdminEventSchema), controller.getEvent);

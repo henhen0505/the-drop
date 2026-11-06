@@ -6,6 +6,7 @@ import { validate } from '../../middleware/validate';
 import { requireAuth, optionalAuth } from '../../middleware/auth';
 import { authenticatedRateLimit } from '../../middleware/rate-limit';
 import { requireRole } from '../../middleware/require-role';
+import { requireCurrentRole } from '../../middleware/require-current-role';
 import { listArtistsSchema, getArtistSchema, artistIdParamSchema } from './artist.validation';
 import { ingestBySpotifyIdSchema, searchAndIngestSchema } from './ingestion.validation';
 import { eventsByArtistSchema } from '../events/event.validation';
@@ -40,6 +41,7 @@ router.post(
   '/ingest/spotify/:spotifyId',
   requireAuth,
   requireRole('ADMIN'),
+  requireCurrentRole('ADMIN'),
   authenticatedRateLimit,
   validate(ingestBySpotifyIdSchema),
   ingestionController.ingestBySpotifyId,
@@ -48,6 +50,7 @@ router.post(
   '/ingest/search',
   requireAuth,
   requireRole('ADMIN'),
+  requireCurrentRole('ADMIN'),
   authenticatedRateLimit,
   validate(searchAndIngestSchema),
   ingestionController.searchAndIngest,

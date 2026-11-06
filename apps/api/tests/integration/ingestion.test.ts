@@ -113,7 +113,10 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
   markAllRead: vi.fn(),
 }));
 
+vi.mock('../../src/modules/users/current-role', () => ({ getCurrentRole: vi.fn() }));
+
 import { createApp } from '../../src/app';
+import * as currentRole from '../../src/modules/users/current-role';
 import * as ingestionService from '../../src/modules/artists/ingestion.service';
 import * as authService from '../../src/modules/auth/auth.service';
 import { NotImplementedError } from '../../src/utils/errors';
@@ -121,6 +124,7 @@ import { NotImplementedError } from '../../src/utils/errors';
 const app = createApp();
 
 function mockAdmin() {
+  vi.mocked(currentRole.getCurrentRole).mockResolvedValue('ADMIN');
   vi.mocked(authService.verifyAccessToken).mockReturnValue({
     sub: 'admin-1',
     email: 'admin@test.com',
@@ -131,6 +135,7 @@ function mockAdmin() {
 }
 
 function mockUser() {
+  vi.mocked(currentRole.getCurrentRole).mockResolvedValue('USER');
   vi.mocked(authService.verifyAccessToken).mockReturnValue({
     sub: 'user-1',
     email: 'user@test.com',
@@ -304,4 +309,79 @@ describe('POST /api/v1/artists/ingest/search', () => {
 
     expect(res.status).toBe(403);
   });
+});
+
+describe('artist ingest routes: current DB role is re-checked', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockAdmin();
+  });
+
+  const routes: Array<[string, () => supertest.Test, () => void]> = [
+    [
+      'POST /ingest/spotify/:spotifyId',
+      () =>
+        supertest(app)
+          .post('/api/v1/artists/ingest/spotify/sp-123')
+          .set('Authorization', AUTH_HEADER),
+      () => expect(ingestionService.ingestBySpotifyId).not.toHaveBeenCalled(),
+    ],
+    [
+      'POST /ingest/search',
+      () =>
+        supertest(app)
+          .post('/api/v1/artists/ingest/search')
+          .set('Authorization', AUTH_HEADER)
+          .send({ query: 'skrillex' }),
+      () => expect(ingestionService.searchAndIngest).not.toHaveBeenCalled(),
+    ],
+  ];
+
+  it.each(routes)(
+    '%s: 403s when the token says ADMIN but the DB says USER',
+    async (_name, call, assertNotRun) => {
+      vi.mocked(currentRole.getCurrentRole).mockResolvedValue('USER');
+
+      const res = await call();
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+      assertNotRun();
+    },
+  );
+
+  it.each(routes)(
+    '%s: 401s when the user row has been deleted',
+    async (_name, call, assertNotRun) => {
+      vi.mocked(currentRole.getCurrentRole).mockResolvedValue(null);
+
+      const res = await call();
+
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('UNAUTHORIZED');
+      assertNotRun();
+    },
+  );
+
+  it('forwards a lookup failure to the error handler as a 500', async () => {
+    vi.mocked(currentRole.getCurrentRole).mockRejectedValue(new Error('db down'));
+
+    const res = await routes[0]![1]();
+
+    expect(res.status).toBe(500);
+    routes[0]![2]();
+  });
+
+  it.each(routes)(
+    '%s: a USER token never triggers the DB lookup',
+    async (_name, call, assertNotRun) => {
+      mockUser();
+
+      const res = await call();
+
+      expect(res.status).toBe(403);
+      expect(currentRole.getCurrentRole).not.toHaveBeenCalled();
+      assertNotRun();
+    },
+  );
 });

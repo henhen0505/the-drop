@@ -113,7 +113,10 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
   markAllRead: vi.fn(),
 }));
 
+vi.mock('../../src/modules/users/current-role', () => ({ getCurrentRole: vi.fn() }));
+
 import { createApp } from '../../src/app';
+import * as currentRole from '../../src/modules/users/current-role';
 import * as authService from '../../src/modules/auth/auth.service';
 import * as reviewService from '../../src/modules/admin/submission-review.service';
 import { ConflictError, NotFoundError } from '../../src/utils/errors';
@@ -124,6 +127,7 @@ const SUBMISSION_ID = '11111111-1111-4111-8111-111111111111';
 const EVENT_ID = '33333333-3333-4333-8333-333333333333';
 
 function actingAs(role: 'USER' | 'PROMOTER' | 'ADMIN'): void {
+  vi.mocked(currentRole.getCurrentRole).mockResolvedValue(role);
   vi.mocked(authService.verifyAccessToken).mockReturnValue({
     sub: 'admin-1',
     email: 'a@test.com',
@@ -321,4 +325,76 @@ describe('PATCH /api/v1/admin/submissions/:id', () => {
     expect((await patch({ status: 'APPROVED' })).status).toBe(403);
     expect(reviewService.reviewSubmission).not.toHaveBeenCalled();
   });
+});
+
+describe('admin submissions: current DB role is re-checked', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    actingAs('ADMIN');
+  });
+
+  const routes: Array<[string, () => supertest.Test, () => void]> = [
+    [
+      'GET /',
+      () => supertest(app).get('/api/v1/admin/submissions').set('Authorization', AUTH_HEADER),
+      () => expect(reviewService.listSubmissions).not.toHaveBeenCalled(),
+    ],
+    [
+      'PATCH /:id',
+      () =>
+        supertest(app)
+          .patch(`/api/v1/admin/submissions/${SUBMISSION_ID}`)
+          .set('Authorization', AUTH_HEADER)
+          .send({ status: 'APPROVED' }),
+      () => expect(reviewService.reviewSubmission).not.toHaveBeenCalled(),
+    ],
+  ];
+
+  it.each(routes)(
+    '%s: 403s when the token says ADMIN but the DB says USER',
+    async (_name, call, assertNotRun) => {
+      vi.mocked(currentRole.getCurrentRole).mockResolvedValue('USER');
+
+      const res = await call();
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+      assertNotRun();
+    },
+  );
+
+  it.each(routes)(
+    '%s: 401s when the user row has been deleted',
+    async (_name, call, assertNotRun) => {
+      vi.mocked(currentRole.getCurrentRole).mockResolvedValue(null);
+
+      const res = await call();
+
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('UNAUTHORIZED');
+      assertNotRun();
+    },
+  );
+
+  it('forwards a lookup failure to the error handler as a 500', async () => {
+    vi.mocked(currentRole.getCurrentRole).mockRejectedValue(new Error('db down'));
+
+    const res = await routes[0]![1]();
+
+    expect(res.status).toBe(500);
+    routes[0]![2]();
+  });
+
+  it.each(routes)(
+    '%s: a USER token never triggers the DB lookup',
+    async (_name, call, assertNotRun) => {
+      actingAs('USER');
+
+      const res = await call();
+
+      expect(res.status).toBe(403);
+      expect(currentRole.getCurrentRole).not.toHaveBeenCalled();
+      assertNotRun();
+    },
+  );
 });
