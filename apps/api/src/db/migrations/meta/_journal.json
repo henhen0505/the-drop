@@ -50,6 +50,13 @@
       "when": 1790876324438,
       "tag": "0006_glossy_scorpion",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793949160025,
+      "tag": "0007_follower_count_recount",
+      "breakpoints": true
     }
   ]
 }

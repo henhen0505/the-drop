@@ -6,6 +6,7 @@ import { eventArtists, events } from '../../db/schema/events';
 import { genres } from '../../db/schema/genres';
 import { userArtistFollows } from '../../db/schema/user-event-states';
 import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
+import { isUniqueViolation } from '../../utils/pg-error';
 import { decodeCursor, encodeCursor, parseLimit } from '../../utils/pagination';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -129,16 +130,6 @@ async function fetchGenresForArtists(
   }
 
   return genresByArtist;
-}
-
-/** Postgres unique_violation. Drizzle surfaces the raw pg error, not a typed wrapper. */
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: unknown }).code === '23505'
-  );
 }
 
 export async function listArtists(opts: ListArtistsOptions): Promise<ListArtistsResult> {
@@ -271,21 +262,13 @@ export async function getArtist(idOrSlug: string, userId?: string): Promise<Arti
 
 export async function followArtist(userId: string, artistId: string): Promise<FollowArtistResult> {
   try {
-    const followedAt = await db.transaction(async (tx) => {
-      const [follow] = await tx.insert(userArtistFollows).values({ userId, artistId }).returning();
-      if (!follow) {
-        throw new Error('Failed to create artist follow');
-      }
+    // artists.follower_count is maintained by the trg_follower_count trigger
+    const [follow] = await db.insert(userArtistFollows).values({ userId, artistId }).returning();
+    if (!follow) {
+      throw new Error('Failed to create artist follow');
+    }
 
-      await tx
-        .update(artists)
-        .set({ followerCount: sql`${artists.followerCount} + 1` })
-        .where(eq(artists.id, artistId));
-
-      return follow.createdAt;
-    });
-
-    return { artistId, followedAt };
+    return { artistId, followedAt: follow.createdAt };
   } catch (err) {
     if (isUniqueViolation(err)) {
       throw new ConflictError('Already following this artist');
@@ -295,21 +278,15 @@ export async function followArtist(userId: string, artistId: string): Promise<Fo
 }
 
 export async function unfollowArtist(userId: string, artistId: string): Promise<void> {
-  await db.transaction(async (tx) => {
-    const deleted = await tx
-      .delete(userArtistFollows)
-      .where(and(eq(userArtistFollows.userId, userId), eq(userArtistFollows.artistId, artistId)))
-      .returning();
+  // artists.follower_count is maintained by the trg_follower_count trigger
+  const deleted = await db
+    .delete(userArtistFollows)
+    .where(and(eq(userArtistFollows.userId, userId), eq(userArtistFollows.artistId, artistId)))
+    .returning();
 
-    if (deleted.length === 0) {
-      throw new NotFoundError('Not following this artist');
-    }
-
-    await tx
-      .update(artists)
-      .set({ followerCount: sql`${artists.followerCount} - 1` })
-      .where(eq(artists.id, artistId));
-  });
+  if (deleted.length === 0) {
+    throw new NotFoundError('Not following this artist');
+  }
 }
 
 export async function getFollowedArtists(
