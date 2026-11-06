@@ -7,7 +7,8 @@ export default defineConfig({
     globals: false,
     env: {
       NODE_ENV: 'test',
-      DATABASE_URL: 'postgresql://test:test@localhost:5432/thedrop_test',
+      // Nothing listens on port 1, so a stray unmocked query fails at once with ECONNREFUSED.
+      DATABASE_URL: 'postgresql://unmocked:unmocked@127.0.0.1:1/unmocked_db_access_is_a_test_bug',
       JWT_SECRET: 'test-secret-at-least-32-characters!',
     },
   },
