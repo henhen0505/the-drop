@@ -85,12 +85,37 @@ let pendingRefresh: Promise<void> | null = null;
 
 type RetryableRequestConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
+// Credential-exchange endpoints: a 401 here means bad credentials, not an
+// expired access token, so refreshing would only mask the real error.
+// /auth/logout is deliberately absent: it needs a valid access token, and
+// refreshing first lets an expired token still revoke the refresh token.
+const NO_REFRESH_PATHS: ReadonlySet<string> = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/google',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+]);
+
+// error.config.url is the string passed to the call (baseURL not prepended),
+// possibly with a query string or fragment. Strip those, then compare exactly.
+function skipsRefresh(url: string | undefined): boolean {
+  if (!url) return false;
+  const path = url.split(/[?#]/, 1)[0] ?? '';
+  return NO_REFRESH_PATHS.has(path);
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const originalRequest = error.config as RetryableRequestConfig | undefined;
 
-    if (error.response?.status !== 401 || !originalRequest || originalRequest._retried) {
+    if (
+      error.response?.status !== 401 ||
+      !originalRequest ||
+      originalRequest._retried ||
+      skipsRefresh(originalRequest.url)
+    ) {
       return Promise.reject(error);
     }
     originalRequest._retried = true;

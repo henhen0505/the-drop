@@ -133,6 +133,157 @@ describe('apiClient 401 refresh-and-retry', () => {
     expect(getCallCount).toBe(2); // original + exactly one retry, no third attempt
     expect(assignSpy).not.toHaveBeenCalled();
   });
+
+  function stubPathname(pathname: string) {
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, pathname, assign },
+    });
+    return assign;
+  }
+
+  it.each([
+    '/auth/login',
+    '/auth/register',
+    '/auth/google',
+    '/auth/forgot-password',
+    '/auth/reset-password',
+  ])(
+    'does not refresh or redirect on a 401 from %s and rejects with the original error',
+    async (path) => {
+      apiMock.onPost(path).reply(401, {
+        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+      });
+      refreshMock.onPost('/auth/refresh').reply(401, {
+        error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' },
+      });
+      const assignSpy = stubPathname('/register');
+
+      const err = await api.post(path, {}).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApiRequestError);
+      expect((err as ApiRequestError).message).toBe('Invalid email or password');
+      expect((err as ApiRequestError).status).toBe(401);
+      expect(refreshMock.history.post).toHaveLength(0);
+      expect(assignSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not redirect to /login on a Google 401 from /register', async () => {
+    apiMock.onPost('/auth/google').reply(401, {
+      error: { code: 'UNAUTHORIZED', message: 'Invalid Google credential' },
+    });
+    refreshMock.onPost('/auth/refresh').reply(401, {
+      error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' },
+    });
+    const assignSpy = stubPathname('/register');
+
+    await api.post('/auth/google', {}).catch(() => {});
+
+    expect(assignSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects the raw axios error unchanged when a credential 401 skips refresh', async () => {
+    apiMock.onPost('/auth/login').reply(401, {
+      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+    });
+
+    const err = await apiClient.post('/auth/login', {}).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({ isAxiosError: true, response: { status: 401 } });
+    expect(refreshMock.history.post).toHaveLength(0);
+  });
+
+  it('skips refresh when the exempt path carries a query string', async () => {
+    apiMock.onPost('/auth/login?next=%2Fhome').reply(401, {
+      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+    });
+
+    await expect(api.post('/auth/login?next=%2Fhome', {})).rejects.toBeInstanceOf(ApiRequestError);
+    expect(refreshMock.history.post).toHaveLength(0);
+  });
+
+  it('still refreshes once on a 401 from /auth/logout', async () => {
+    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+
+    apiMock.onPost('/auth/logout').reply(() => {
+      const { accessToken } = getTokens();
+      return accessToken === 'fresh-token'
+        ? [200, { data: { ok: true } }]
+        : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }];
+    });
+    refreshMock.onPost('/auth/refresh').reply(200, {
+      data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+    });
+
+    await api.post('/auth/logout');
+
+    expect(refreshMock.history.post).toHaveLength(1);
+    expect(apiMock.history.post).toHaveLength(2);
+  });
+
+  it.each(['/auth/login/x', '/auth/google/link'])(
+    'refreshes once on a 401 from %s (exact match, not prefix)',
+    async (path) => {
+      setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+      apiMock
+        .onPost(path)
+        .reply(() =>
+          getTokens().accessToken === 'fresh-token'
+            ? [200, { data: { ok: true } }]
+            : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
+        );
+      refreshMock.onPost('/auth/refresh').reply(200, {
+        data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+      });
+
+      await api.post(path, {});
+
+      expect(refreshMock.history.post).toHaveLength(1);
+    },
+  );
+
+  it("rejects a login 401 immediately while another request's refresh is in flight", async () => {
+    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    let releaseRefresh: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    refreshMock.onPost('/auth/refresh').reply(async () => {
+      await gate;
+      return [200, { data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' } }];
+    });
+    apiMock
+      .onGet('/users/me')
+      .reply(() =>
+        getTokens().accessToken === 'fresh-token'
+          ? [200, { data: 'me' }]
+          : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
+      );
+    apiMock.onPost('/auth/login').reply(401, {
+      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+    });
+    const assignSpy = stubPathname('/login-page');
+
+    const me = api.get('/users/me');
+    try {
+      await vi.waitFor(() => expect(refreshMock.history.post).toHaveLength(1));
+
+      const err = await api.post('/auth/login', {}).catch((e: unknown) => e);
+      expect((err as ApiRequestError).message).toBe('Invalid email or password');
+      expect(refreshMock.history.post).toHaveLength(1);
+    } finally {
+      // Open the gate even if an assertion above fails, so the shared refresh can't stay pending
+      // into later tests.
+      releaseRefresh();
+    }
+
+    await expect(me).resolves.toBe('me');
+    expect(refreshMock.history.post).toHaveLength(1);
+    expect(apiMock.history.post).toHaveLength(1);
+    expect(assignSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('api.cursor', () => {

@@ -12,6 +12,8 @@ import {
 
 const router = Router();
 
+// Any new credential-exchange endpoint must also be added to NO_REFRESH_PATHS
+// in apps/web/src/services/api.ts.
 router.post('/register', validate(registerSchema), controller.register);
 router.post('/login', validate(loginSchema), controller.login);
 router.post('/refresh', controller.refresh);
