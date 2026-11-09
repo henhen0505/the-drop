@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import jwt from 'jsonwebtoken';
 
 vi.mock('../../../../src/db/client', () => ({ db: { transaction: vi.fn(), update: vi.fn() } }));
 vi.mock('../../../../src/utils/logger', () => ({
@@ -51,6 +52,14 @@ describe('signAccessToken / verifyAccessToken', () => {
       'eyJzdWIiOiJ4IiwiZW1haWwiOiJ4QHkuY29tIiwicm9sZSI6IlVTRVIifQ.' +
       'invalidsignature';
     expect(() => verifyAccessToken(forged)).toThrow();
+  });
+
+  it('rejects an HS384 token signed with the right secret', () => {
+    const token = jwt.sign({ sub: 'u1', email: 'a@b.com', role: 'USER' }, config.jwt.secret, {
+      algorithm: 'HS384',
+      expiresIn: '15m',
+    });
+    expect(() => verifyAccessToken(token)).toThrow();
   });
 });
 

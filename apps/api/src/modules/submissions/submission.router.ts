@@ -3,7 +3,6 @@ import * as controller from './submission.controller';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
 import { requireRole } from '../../middleware/require-role';
-import { authenticatedRateLimit } from '../../middleware/rate-limit';
 import { createSubmissionSchema } from './submission.validation';
 
 const router = Router();
@@ -13,7 +12,6 @@ router.post(
   '/',
   requireAuth,
   requireRole('USER', 'PROMOTER'),
-  authenticatedRateLimit,
   validate(createSubmissionSchema),
   controller.createSubmission,
 );

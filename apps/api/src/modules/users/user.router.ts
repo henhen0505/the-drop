@@ -2,7 +2,6 @@ import { Router } from 'express';
 import * as controller from './user.controller';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
-import { authenticatedRateLimit } from '../../middleware/rate-limit';
 import {
   updateProfileSchema,
   setGenrePreferencesSchema,
@@ -17,7 +16,6 @@ import { mySubmissionsSchema } from '../submissions/submission.validation';
 const router = Router();
 
 router.use(requireAuth);
-router.use(authenticatedRateLimit);
 
 router.get('/me', controller.getProfile);
 router.patch('/me', validate(updateProfileSchema), controller.updateProfile);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { RateLimiters } from '../../middleware/rate-limit';
 import * as controller from './auth.controller';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
@@ -11,17 +12,55 @@ import {
   resetPasswordSchema,
 } from './auth.validation';
 
-const router = Router();
+export function createAuthRouter(
+  limiters: Pick<RateLimiters, 'credentialAttempts' | 'signupAndRecovery'>,
+): Router {
+  const { credentialAttempts, signupAndRecovery } = limiters;
+  const router = Router();
 
-// requireSameOrigin guards the cookie-bearing and credential-exchange routes.
-// Any new credential-exchange endpoint must also be added to NO_REFRESH_PATHS
-// in apps/web/src/services/api.ts.
-router.post('/register', requireSameOrigin, validate(registerSchema), controller.register);
-router.post('/login', requireSameOrigin, validate(loginSchema), controller.login);
-router.post('/refresh', requireSameOrigin, controller.refresh);
-router.post('/logout', requireSameOrigin, requireAuth, controller.logout);
-router.post('/google', requireSameOrigin, validate(googleSchema), controller.google);
-router.post('/forgot-password', validate(forgotPasswordSchema), controller.forgotPassword);
-router.post('/reset-password', validate(resetPasswordSchema), controller.resetPassword);
+  // requireSameOrigin guards every route and runs first, so a cross-site request is rejected
+  // before it can spend rate-limit budget. Each limiter sits in the same route definition as its
+  // handler, so any path Express resolves to the handler passes through it. validate comes after
+  // the limiter, so a malformed same-origin attempt still counts.
+  // Any new credential-exchange endpoint must also be added to NO_REFRESH_PATHS
+  // in apps/web/src/services/api.ts.
+  router.post(
+    '/register',
+    requireSameOrigin,
+    signupAndRecovery,
+    validate(registerSchema),
+    controller.register,
+  );
+  router.post(
+    '/login',
+    requireSameOrigin,
+    credentialAttempts,
+    validate(loginSchema),
+    controller.login,
+  );
+  router.post('/refresh', requireSameOrigin, controller.refresh);
+  router.post('/logout', requireSameOrigin, requireAuth, controller.logout);
+  router.post(
+    '/google',
+    requireSameOrigin,
+    credentialAttempts,
+    validate(googleSchema),
+    controller.google,
+  );
+  router.post(
+    '/forgot-password',
+    requireSameOrigin,
+    signupAndRecovery,
+    validate(forgotPasswordSchema),
+    controller.forgotPassword,
+  );
+  router.post(
+    '/reset-password',
+    requireSameOrigin,
+    credentialAttempts,
+    validate(resetPasswordSchema),
+    controller.resetPassword,
+  );
 
-export { router as authRouter };
+  return router;
+}

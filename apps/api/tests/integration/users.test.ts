@@ -1,14 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import supertest from 'supertest';
 
-// The real rate limiters are shared, in-memory, per-IP state. supertest
-// requests in this file all originate from the same loopback address, so
-// without a bypass the unauthenticated limiter (20 req/min) could trip
-// before the suite finishes -- this isn't a rate-limit test, so stub it out.
-vi.mock('../../src/middleware/rate-limit', () => ({
-  unauthenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-  authenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+// The real limiters count per IP in memory for each app, and every supertest
+// request here comes from the same loopback address, so the anonymous limit
+// (20 req/min) could trip partway through. Limits are tested in
+// rate-limit.test.ts; stub them out here.
+vi.mock('../../src/middleware/rate-limit', () => import('../helpers/no-rate-limit'));
 
 vi.mock('../../src/modules/users/user.service', () => ({
   getProfile: vi.fn(),
@@ -32,7 +29,6 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   verifyAccessToken: vi
     .fn()
     .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
-  generateCsrfToken: vi.fn(),
 }));
 
 vi.mock('../../src/modules/venues/venue.service', () => ({

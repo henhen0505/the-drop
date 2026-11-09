@@ -1,14 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import supertest from 'supertest';
 
-// The real rate limiters are shared, in-memory, per-IP state. supertest
-// requests in this file all originate from the same loopback address, so
-// without a bypass the unauthenticated limiter (20 req/min) trips well
-// before the suite finishes -- this isn't a rate-limit test, so stub it out.
-vi.mock('../../src/middleware/rate-limit', () => ({
-  unauthenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-  authenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+// The real limiters count per IP in memory for each app, and every supertest
+// request here comes from the same loopback address, so the anonymous and
+// credential limits would trip well before the file finishes. Limits are
+// tested in rate-limit.test.ts; stub them out here.
+vi.mock('../../src/middleware/rate-limit', () => import('../helpers/no-rate-limit'));
 
 vi.mock('../../src/modules/auth/auth.service', () => ({
   registerUser: vi.fn(),
@@ -424,6 +421,11 @@ describe('same-origin guard on the auth routes', () => {
     { path: '/api/v1/auth/refresh' },
     { path: '/api/v1/auth/logout' },
     { path: '/api/v1/auth/google', body: { idToken: 'some-google-id-token' } },
+    { path: '/api/v1/auth/forgot-password', body: { email: 'anyone@test.com' } },
+    {
+      path: '/api/v1/auth/reset-password',
+      body: { token: 'some-reset-token', newPassword: 'password123' },
+    },
   ];
 
   function post(path: string, body?: object) {
@@ -472,15 +474,21 @@ describe('same-origin guard on the auth routes', () => {
     expect(res.status).not.toBe(403);
   });
 
-  it('does not guard forgot-password or reset-password', async () => {
+  it('still accepts same-origin forgot-password and reset-password requests', async () => {
     vi.mocked(authService.requestPasswordReset).mockResolvedValue(undefined);
+    vi.mocked(authService.resetPassword).mockResolvedValue(undefined);
 
-    const res = await supertest(app)
+    const forgot = await supertest(app)
       .post('/api/v1/auth/forgot-password')
-      .set('Sec-Fetch-Site', 'cross-site')
+      .set('Sec-Fetch-Site', 'same-origin')
       .send({ email: 'anyone@test.com' });
+    const reset = await supertest(app)
+      .post('/api/v1/auth/reset-password')
+      .set('Sec-Fetch-Site', 'same-origin')
+      .send({ token: 'some-reset-token', newPassword: 'password123' });
 
-    expect(res.status).toBe(200);
+    expect(forgot.status).toBe(200);
+    expect(reset.status).toBe(200);
   });
 });
 

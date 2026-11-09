@@ -1,10 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import supertest from 'supertest';
 
-vi.mock('../../src/middleware/rate-limit', () => ({
-  unauthenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-  authenticatedRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+vi.mock('../../src/middleware/rate-limit', () => import('../helpers/no-rate-limit'));
 
 vi.mock('../../src/modules/venues/venue.service', () => ({
   listVenues: vi.fn(),
@@ -51,7 +48,6 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   resetPassword: vi.fn(),
   signAccessToken: vi.fn(),
   verifyAccessToken: vi.fn(),
-  generateCsrfToken: vi.fn(),
 }));
 
 vi.mock('../../src/modules/admin/dedup.service', () => ({

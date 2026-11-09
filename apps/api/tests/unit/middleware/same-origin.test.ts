@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { config } from '../../../src/config/index';
-import { requireSameOrigin } from '../../../src/middleware/same-origin';
+import { rejectCrossSiteFetch, requireSameOrigin } from '../../../src/middleware/same-origin';
 import { ForbiddenError } from '../../../src/utils/errors';
 
 const FRONTEND = 'https://app.example.com';
@@ -81,5 +81,31 @@ describe('requireSameOrigin, FRONTEND_URL unset (dev)', () => {
     if (origin !== undefined) headers.origin = origin;
 
     expect(run(headers).blocked).toBe(blocked);
+  });
+});
+
+describe('rejectCrossSiteFetch', () => {
+  const table: Array<[string | undefined, boolean]> = [
+    ['cross-site', true],
+    ['same-site', true],
+    ['same-origin', false],
+    ['none', false],
+    [undefined, false],
+  ];
+
+  it.each(table)('Sec-Fetch-Site=%s -> blocked=%s', (site, blocked) => {
+    const headers: Record<string, string> = {};
+    if (site !== undefined) headers['sec-fetch-site'] = site;
+    const next = vi.fn();
+
+    if (blocked) {
+      expect(() =>
+        rejectCrossSiteFetch({ headers } as unknown as Request, {} as Response, next),
+      ).toThrow(ForbiddenError);
+      expect(next).not.toHaveBeenCalled();
+    } else {
+      rejectCrossSiteFetch({ headers } as unknown as Request, {} as Response, next);
+      expect(next).toHaveBeenCalledOnce();
+    }
   });
 });

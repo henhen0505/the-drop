@@ -33,3 +33,21 @@ export function requireSameOrigin(req: Request, _res: Response, next: NextFuncti
 
   next();
 }
+
+/**
+ * Pathless global guard, placed after health and before the rate limiters. Rejects with 403 when
+ * Sec-Fetch-Site is `cross-site` or `same-site`, so a hostile page cannot spend a visitor's
+ * anonymous request budget with no-cors fetches. `same-origin`, `none` (typed URL) and an absent
+ * header pass. requireSameOrigin stays the authoritative CSRF check on the auth routes.
+ *
+ * Assumes the SPA and the API share one origin (CloudFront in production, the Vite proxy in dev).
+ * If the API ever moves to a sibling subdomain, every SPA call becomes `same-site` and gets a 403.
+ */
+export function rejectCrossSiteFetch(req: Request, _res: Response, next: NextFunction): void {
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (secFetchSite === 'cross-site' || secFetchSite === 'same-site') {
+    logger.warn({ event: 'csrf_block', secFetchSite }, 'Cross-site request blocked');
+    throw new ForbiddenError('Cross-site request blocked');
+  }
+  next();
+}

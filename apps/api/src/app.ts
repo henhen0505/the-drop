@@ -4,10 +4,12 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './config/index';
 import { requestLogger } from './middleware/request-logger';
-import { unauthenticatedRateLimit } from './middleware/rate-limit';
+import { createRateLimiters } from './middleware/rate-limit';
+import { rejectNonCanonicalPath } from './middleware/canonical-path';
+import { rejectCrossSiteFetch } from './middleware/same-origin';
 import { notFoundHandler } from './middleware/not-found';
 import { errorHandler } from './middleware/error-handler';
-import { authRouter } from './modules/auth/auth.router';
+import { createAuthRouter } from './modules/auth/auth.router';
 import { userRouter } from './modules/users/user.router';
 import { artistRouter } from './modules/artists/artist.router';
 import { venueRouter } from './modules/venues/venue.router';
@@ -31,13 +33,23 @@ export function createApp(): Express {
   app.use(express.json());
   app.use(cookieParser());
   app.use(requestLogger);
-  app.use(unauthenticatedRateLimit);
 
+  // A path containing `//` is rejected before any matcher can interpret it two ways.
+  app.use(rejectNonCanonicalPath);
+
+  // Health is registered ahead of the guards and limiters so it is never counted.
   app.get('/api/v1/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
   });
 
-  app.use('/api/v1/auth', authRouter);
+  // Cross-site fetches must not spend a visitor's anonymous budget.
+  app.use(rejectCrossSiteFetch);
+
+  const { byIdentity, credentialAttempts, signupAndRecovery } = createRateLimiters();
+  app.use(byIdentity);
+
+  // The auth router owns its limiters, mounted per route next to each handler.
+  app.use('/api/v1/auth', createAuthRouter({ credentialAttempts, signupAndRecovery }));
   app.use('/api/v1/users', userRouter);
   app.use('/api/v1/artists', artistRouter);
   app.use('/api/v1/venues', venueRouter);

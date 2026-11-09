@@ -63,6 +63,7 @@ function hashToken(rawToken: string): string {
 
 export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(payload, config.jwt.secret, {
+    algorithm: 'HS256',
     // JWT_ACCESS_EXPIRY is validated as a string at config load; it's on the
     // operator to keep it in `ms`-compatible format (e.g. '15m').
     expiresIn: config.jwt.accessExpiry as SignOptions['expiresIn'],
@@ -70,7 +71,7 @@ export function signAccessToken(payload: AccessTokenPayload): string {
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
-  const decoded = jwt.verify(token, config.jwt.secret);
+  const decoded = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] });
   if (typeof decoded === 'string') {
     throw new UnauthorizedError('Invalid access token');
   }

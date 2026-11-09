@@ -4,7 +4,6 @@ import * as eventController from '../events/event.controller';
 import * as ingestionController from './ingestion.controller';
 import { validate } from '../../middleware/validate';
 import { requireAuth, optionalAuth } from '../../middleware/auth';
-import { authenticatedRateLimit } from '../../middleware/rate-limit';
 import { requireRole } from '../../middleware/require-role';
 import { requireCurrentRole } from '../../middleware/require-current-role';
 import { listArtistsSchema, getArtistSchema, artistIdParamSchema } from './artist.validation';
@@ -21,20 +20,8 @@ router.get(
   validate(eventsByArtistSchema),
   eventController.getEventsByArtist,
 );
-router.post(
-  '/:id/follow',
-  requireAuth,
-  authenticatedRateLimit,
-  validate(artistIdParamSchema),
-  controller.followArtist,
-);
-router.delete(
-  '/:id/follow',
-  requireAuth,
-  authenticatedRateLimit,
-  validate(artistIdParamSchema),
-  controller.unfollowArtist,
-);
+router.post('/:id/follow', requireAuth, validate(artistIdParamSchema), controller.followArtist);
+router.delete('/:id/follow', requireAuth, validate(artistIdParamSchema), controller.unfollowArtist);
 
 // Admin-only ingestion endpoints
 router.post(
@@ -42,7 +29,6 @@ router.post(
   requireAuth,
   requireRole('ADMIN'),
   requireCurrentRole('ADMIN'),
-  authenticatedRateLimit,
   validate(ingestBySpotifyIdSchema),
   ingestionController.ingestBySpotifyId,
 );
@@ -51,7 +37,6 @@ router.post(
   requireAuth,
   requireRole('ADMIN'),
   requireCurrentRole('ADMIN'),
-  authenticatedRateLimit,
   validate(searchAndIngestSchema),
   ingestionController.searchAndIngest,
 );
