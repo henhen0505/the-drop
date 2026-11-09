@@ -24,6 +24,9 @@ const envSchema = z
     TICKETMASTER_API_KEY: z.string().optional(),
     JWT_ACCESS_EXPIRY: z.string().default('15m'),
     JWT_REFRESH_DAYS: z.coerce.number().int().positive().default(7),
+    // A refresh token presented again within this many seconds of being rotated gets a 401 but
+    // does not revoke the user's sessions (two tabs or a double send). 0 disables the grace.
+    JWT_REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).max(300).default(30),
     // architecture/dedup-engine.md "Review-Only Launch Mode": auto-merge stays off
     // until the first 50-100 decisions have been manually reviewed.
     DEDUP_AUTO_MERGE_ENABLED: z
@@ -100,5 +103,6 @@ export const config = {
     secret: env.JWT_SECRET,
     accessExpiry: env.JWT_ACCESS_EXPIRY,
     refreshDays: env.JWT_REFRESH_DAYS,
+    refreshReuseGraceSeconds: env.JWT_REFRESH_REUSE_GRACE_SECONDS,
   },
 } as const;

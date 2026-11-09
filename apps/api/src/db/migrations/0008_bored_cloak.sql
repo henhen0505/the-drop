@@ -1,0 +1,2 @@
+ALTER TABLE "refresh_tokens" ADD COLUMN "revoked_reason" text;--> statement-breakpoint
+ALTER TABLE "refresh_tokens" ADD CONSTRAINT "refresh_tokens_revoked_reason_check" CHECK ("refresh_tokens"."revoked_reason" IS NULL OR "refresh_tokens"."revoked_reason" IN ('ROTATED','LOGOUT','REUSE_DETECTED','PASSWORD_RESET'));

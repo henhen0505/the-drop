@@ -19,7 +19,7 @@ async function renderAsUser() {
   clearTokens();
 
   refreshMock.onPost('/auth/refresh').reply(200, {
-    data: { accessToken: 'access-1', csrfToken: 'csrf-1' },
+    data: { accessToken: 'access-1' },
   });
   apiMock.onGet('/users/me').reply(200, {
     data: {

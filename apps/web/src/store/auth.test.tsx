@@ -1,7 +1,8 @@
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import MockAdapter from 'axios-mock-adapter';
-import { apiClient, refreshClient } from '../services/api';
+import { apiClient, CSRF_HEADER, CSRF_HEADER_VALUE, refreshClient } from '../services/api';
 import { clearTokens, getTokens } from '../services/token-store';
 import { AuthProvider } from './auth';
 import { useAuth } from '../hooks/useAuth';
@@ -44,7 +45,7 @@ describe('AuthProvider silent refresh on mount', () => {
 
   it('restores the session when the refresh cookie is still valid', async () => {
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: { accessToken: 'access-1' },
     });
     apiMock.onGet('/users/me').reply(200, { data: profileFixture });
 
@@ -57,7 +58,7 @@ describe('AuthProvider silent refresh on mount', () => {
     expect(screen.getByText('loading')).toBeInTheDocument();
 
     await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: 'access-1', csrfToken: 'csrf-1' });
+    expect(getTokens()).toEqual({ accessToken: 'access-1' });
   });
 
   it('leaves the user unauthenticated when the refresh cookie is invalid or missing', async () => {
@@ -72,7 +73,7 @@ describe('AuthProvider silent refresh on mount', () => {
     );
 
     await waitFor(() => expect(screen.getByText('anonymous')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: null, csrfToken: null });
+    expect(getTokens()).toEqual({ accessToken: null });
   });
 });
 
@@ -105,7 +106,6 @@ describe('AuthProvider login/logout', () => {
           avatarUrl: null,
         },
         accessToken: 'access-1',
-        csrfToken: 'csrf-1',
       },
     });
 
@@ -126,7 +126,7 @@ describe('AuthProvider login/logout', () => {
     await auth!.login('ada@example.com', 'password123');
 
     await waitFor(() => expect(screen.getByText('in')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: 'access-1', csrfToken: 'csrf-1' });
+    expect(getTokens()).toEqual({ accessToken: 'access-1' });
   });
 
   it('logout clears in-memory tokens and user state', async () => {
@@ -140,7 +140,6 @@ describe('AuthProvider login/logout', () => {
           avatarUrl: null,
         },
         accessToken: 'access-1',
-        csrfToken: 'csrf-1',
       },
     });
     apiMock.onPost('/auth/logout').reply(204);
@@ -164,6 +163,81 @@ describe('AuthProvider login/logout', () => {
     await auth!.logout();
 
     await waitFor(() => expect(screen.getByText('out')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: null, csrfToken: null });
+    expect(getTokens()).toEqual({ accessToken: null });
+  });
+});
+
+describe('AuthProvider reload and StrictMode', () => {
+  let apiMock: MockAdapter;
+  let refreshMock: MockAdapter;
+
+  beforeEach(() => {
+    apiMock = new MockAdapter(apiClient);
+    refreshMock = new MockAdapter(refreshClient);
+    clearTokens();
+  });
+
+  afterEach(() => {
+    apiMock.restore();
+    refreshMock.restore();
+  });
+
+  it('sends one refresh, with the CSRF header, when StrictMode double-mounts', async () => {
+    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'access-1' } });
+    apiMock.onGet('/users/me').reply(200, { data: profileFixture });
+
+    render(
+      <StrictMode>
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
+    expect(refreshMock.history.post).toHaveLength(1);
+    expect(refreshMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+  });
+
+  it('restores the session after a reload (empty token store) because the header is always sent', async () => {
+    // Mirrors the server: no header, no refresh.
+    refreshMock.onPost('/auth/refresh').reply((config) => {
+      return config.headers?.[CSRF_HEADER]
+        ? [200, { data: { accessToken: 'access-2' } }]
+        : [401, { error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' } }];
+    });
+    apiMock.onGet('/users/me').reply(200, { data: profileFixture });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
+    expect(getTokens()).toEqual({ accessToken: 'access-2' });
+  });
+
+  it('sends the CSRF header on logout even when no token is in memory', async () => {
+    refreshMock.onPost('/auth/refresh').reply(401, {
+      error: { code: 'UNAUTHORIZED', message: 'no session' },
+    });
+    apiMock.onPost('/auth/logout').reply(204);
+
+    let auth: ReturnType<typeof useAuth> | undefined;
+    function Capture() {
+      auth = useAuth();
+      return auth.isLoading ? <div>loading</div> : <div>ready</div>;
+    }
+    render(
+      <AuthProvider>
+        <Capture />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('ready')).toBeInTheDocument());
+
+    await auth!.logout();
+
+    expect(apiMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
   });
 });

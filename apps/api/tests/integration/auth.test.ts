@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import supertest from 'supertest';
 
 // The real rate limiters are shared, in-memory, per-IP state. supertest
@@ -23,7 +23,6 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   verifyAccessToken: vi
     .fn()
     .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
-  generateCsrfToken: vi.fn().mockReturnValue('mock-csrf-token'),
 }));
 
 vi.mock('../../src/modules/venues/venue.service', () => ({
@@ -98,6 +97,7 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
 }));
 
 import { createApp } from '../../src/app';
+import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
 import { UnauthorizedError } from '../../src/utils/errors';
 
@@ -119,7 +119,6 @@ describe('POST /api/v1/auth/register', () => {
       },
       accessToken: 'at-123',
       refreshToken: 'rt-123',
-      csrfToken: 'csrf-123',
     });
 
     const res = await supertest(app)
@@ -129,7 +128,6 @@ describe('POST /api/v1/auth/register', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.user.email).toBe('test@test.com');
     expect(res.body.data.accessToken).toBe('at-123');
-    expect(res.body.data.csrfToken).toBe('csrf-123');
 
     const cookie = Array.isArray(res.headers['set-cookie'])
       ? res.headers['set-cookie'].join('; ')
@@ -185,7 +183,6 @@ describe('POST /api/v1/auth/login', () => {
       },
       accessToken: 'at-456',
       refreshToken: 'rt-456',
-      csrfToken: 'csrf-456',
     });
 
     const res = await supertest(app)
@@ -233,7 +230,6 @@ describe('POST /api/v1/auth/refresh', () => {
       },
       accessToken: 'at-new',
       refreshToken: 'rt-new',
-      csrfToken: 'csrf-new',
     });
 
     const res = await supertest(app)
@@ -243,7 +239,6 @@ describe('POST /api/v1/auth/refresh', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.accessToken).toBe('at-new');
-    expect(res.body.data.csrfToken).toBe('csrf-new');
   });
 
   it('returns 401 when CSRF header is missing', async () => {
@@ -335,7 +330,6 @@ describe('POST /api/v1/auth/google', () => {
       },
       accessToken: 'at-g',
       refreshToken: 'rt-g',
-      csrfToken: 'csrf-g',
       isNewUser: true,
     });
 
@@ -412,5 +406,185 @@ describe('POST /api/v1/auth/reset-password', () => {
       .send({ token: 'expired-token', newPassword: 'newpass123' });
 
     expect(res.status).toBe(400);
+  });
+});
+
+describe('same-origin guard on the auth routes', () => {
+  const FRONTEND = 'https://app.example.com';
+  const mutableConfig = config as { frontendUrl: string | undefined };
+  const originalFrontendUrl = mutableConfig.frontendUrl;
+
+  // Each route would otherwise reach its handler: the body, cookie, header and bearer are all valid.
+  const routes: Array<{ path: string; body?: object }> = [
+    {
+      path: '/api/v1/auth/register',
+      body: { email: 'test@test.com', password: 'password123', displayName: 'Test' },
+    },
+    { path: '/api/v1/auth/login', body: { email: 'test@test.com', password: 'password123' } },
+    { path: '/api/v1/auth/refresh' },
+    { path: '/api/v1/auth/logout' },
+    { path: '/api/v1/auth/google', body: { idToken: 'some-google-id-token' } },
+  ];
+
+  function post(path: string, body?: object) {
+    return supertest(app)
+      .post(path)
+      .set('Authorization', 'Bearer mock-access-token')
+      .set('Cookie', 'refreshToken=some-token')
+      .set('X-CSRF-Token', '1')
+      .send(body);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mutableConfig.frontendUrl = FRONTEND;
+  });
+
+  afterEach(() => {
+    mutableConfig.frontendUrl = originalFrontendUrl;
+  });
+
+  it.each(routes)('$path returns 403 FORBIDDEN for Sec-Fetch-Site: cross-site', async (route) => {
+    const res = await post(route.path, route.body).set('Sec-Fetch-Site', 'cross-site');
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+    expect(res.body.error.message).toBe('Cross-site request blocked');
+    expect(authService.registerUser).not.toHaveBeenCalled();
+    expect(authService.loginUser).not.toHaveBeenCalled();
+    expect(authService.rotateRefreshToken).not.toHaveBeenCalled();
+    expect(authService.revokeRefreshToken).not.toHaveBeenCalled();
+    expect(authService.loginOrRegisterWithGoogle).not.toHaveBeenCalled();
+  });
+
+  it.each(routes)('$path returns 403 FORBIDDEN for a mismatched Origin', async (route) => {
+    const res = await post(route.path, route.body).set('Origin', 'https://evil.example');
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it.each(routes)('$path is not blocked for a same-origin request', async (route) => {
+    const res = await post(route.path, route.body)
+      .set('Sec-Fetch-Site', 'same-origin')
+      .set('Origin', FRONTEND);
+
+    expect(res.status).not.toBe(403);
+  });
+
+  it('does not guard forgot-password or reset-password', async () => {
+    vi.mocked(authService.requestPasswordReset).mockResolvedValue(undefined);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/forgot-password')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .send({ email: 'anyone@test.com' });
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('refresh and logout session handling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('refresh returns 200 when X-CSRF-Token is a fixed value like 1', async () => {
+    vi.mocked(authService.rotateRefreshToken).mockResolvedValue({
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
+      accessToken: 'at-new',
+      refreshToken: 'rt-new',
+    });
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', 'refreshToken=old-token')
+      .set('X-CSRF-Token', '1');
+
+    expect(res.status).toBe(200);
+  });
+
+  it('refresh passes the ROTATED_RECENTLY reason through in the error details', async () => {
+    vi.mocked(authService.rotateRefreshToken).mockRejectedValue(
+      new UnauthorizedError('Refresh token already rotated', { reason: 'ROTATED_RECENTLY' }),
+    );
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', 'refreshToken=old-token')
+      .set('X-CSRF-Token', '1');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.details).toEqual({ reason: 'ROTATED_RECENTLY' });
+  });
+
+  it('logout revokes the cookie token with reason LOGOUT', async () => {
+    vi.mocked(authService.revokeRefreshToken).mockResolvedValue(undefined);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/logout')
+      .set('Authorization', 'Bearer mock-access-token')
+      .set('Cookie', 'refreshToken=some-token')
+      .set('X-CSRF-Token', '1');
+
+    expect(res.status).toBe(204);
+    expect(authService.revokeRefreshToken).toHaveBeenCalledWith(
+      expect.stringMatching(/^[0-9a-f]{64}$/),
+      'LOGOUT',
+    );
+  });
+});
+
+describe('auth responses carry no csrfToken', () => {
+  const authResult = {
+    user: {
+      id: 'u1',
+      email: 'test@test.com',
+      displayName: 'Test',
+      role: 'USER' as const,
+      avatarUrl: null,
+    },
+    accessToken: 'at',
+    refreshToken: 'rt',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('register, login, refresh and google bodies have no csrfToken field', async () => {
+    vi.mocked(authService.registerUser).mockResolvedValue(authResult);
+    vi.mocked(authService.loginUser).mockResolvedValue(authResult);
+    vi.mocked(authService.rotateRefreshToken).mockResolvedValue(authResult);
+    vi.mocked(authService.loginOrRegisterWithGoogle).mockResolvedValue({
+      ...authResult,
+      isNewUser: false,
+    });
+
+    const responses = [
+      await supertest(app)
+        .post('/api/v1/auth/register')
+        .send({ email: 'test@test.com', password: 'password123', displayName: 'Test' }),
+      await supertest(app)
+        .post('/api/v1/auth/login')
+        .send({ email: 'test@test.com', password: 'password123' }),
+      await supertest(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', 'refreshToken=old')
+        .set('X-CSRF-Token', '1'),
+      await supertest(app).post('/api/v1/auth/google').send({ idToken: 'some-google-id-token' }),
+    ];
+
+    for (const res of responses) {
+      expect(res.status).toBeLessThan(300);
+      expect(res.body.data.accessToken).toBe('at');
+      expect(JSON.stringify(res.body)).not.toContain('csrfToken');
+    }
   });
 });

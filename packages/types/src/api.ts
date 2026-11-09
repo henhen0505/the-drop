@@ -26,7 +26,6 @@ export interface AuthResponse {
   data: {
     user: AuthUser;
     accessToken: string;
-    csrfToken: string;
   };
 }
 
@@ -34,7 +33,6 @@ export interface GoogleAuthResponse {
   data: {
     user: AuthUser;
     accessToken: string;
-    csrfToken: string;
     isNewUser: boolean;
   };
 }
@@ -42,7 +40,6 @@ export interface GoogleAuthResponse {
 export interface RefreshResponse {
   data: {
     accessToken: string;
-    csrfToken: string;
   };
 }
 

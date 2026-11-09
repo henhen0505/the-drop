@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AuthResponse, AuthUser, GoogleAuthResponse, User } from '@the-drop/types';
-import { api, apiClient, CSRF_HEADER, refreshAccessToken } from '../services/api';
-import { clearTokens, getTokens, setTokens } from '../services/token-store';
+import {
+  api,
+  apiClient,
+  CSRF_HEADER,
+  CSRF_HEADER_VALUE,
+  refreshAccessToken,
+} from '../services/api';
+import { clearTokens, setTokens } from '../services/token-store';
 import { AuthContext, type AuthContextValue } from './auth-context';
 
 function toAuthUser(profile: User): AuthUser {
@@ -20,7 +26,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const result = await api.post<AuthResponse['data']>('/auth/login', { email, password });
-    setTokens({ accessToken: result.accessToken, csrfToken: result.csrfToken });
+    setTokens({ accessToken: result.accessToken });
     setUser(result.user);
   }, []);
 
@@ -30,13 +36,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
       displayName,
     });
-    setTokens({ accessToken: result.accessToken, csrfToken: result.csrfToken });
+    setTokens({ accessToken: result.accessToken });
     setUser(result.user);
   }, []);
 
   const loginWithGoogle = useCallback(async (idToken: string) => {
     const result = await api.post<GoogleAuthResponse['data']>('/auth/google', { idToken });
-    setTokens({ accessToken: result.accessToken, csrfToken: result.csrfToken });
+    setTokens({ accessToken: result.accessToken });
     setUser(result.user);
     return { isNewUser: result.isNewUser };
   }, []);
@@ -53,12 +59,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    const { csrfToken } = getTokens();
     try {
       // 204 No Content on success -- call apiClient directly rather than the
       // api.* helpers, which assume a `{ data: T }` body to unwrap.
       await apiClient.post('/auth/logout', undefined, {
-        headers: csrfToken ? { [CSRF_HEADER]: csrfToken } : undefined,
+        headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
       });
     } catch {
       // Local state is cleared below regardless of whether the server call

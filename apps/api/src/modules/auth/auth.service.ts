@@ -2,12 +2,12 @@ import { randomBytes, createHash } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { UserRole } from '@the-drop/types';
 import { config } from '../../config/index';
-import { db } from '../../db/client';
+import { db, type Database } from '../../db/client';
 import { users } from '../../db/schema/users';
-import { refreshTokens, passwordResetTokens } from '../../db/schema/auth';
+import { refreshTokens, passwordResetTokens, type RefreshRevokeReason } from '../../db/schema/auth';
 import { logger } from '../../utils/logger';
 import {
   ConflictError,
@@ -39,7 +39,6 @@ export interface AuthResult {
   user: AuthUser;
   accessToken: string;
   refreshToken: string;
-  csrfToken: string;
 }
 
 export interface AccessTokenPayload {
@@ -84,17 +83,17 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
   return { sub, email, role: role as UserRole };
 }
 
-export function generateCsrfToken(): string {
-  return randomBytes(32).toString('hex');
-}
+/** The pool-backed client, or the handle passed to a db.transaction callback. */
+type Executor = Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export async function createRefreshToken(
   userId: string,
+  executor: Executor = db,
 ): Promise<{ rawToken: string; expiresAt: Date }> {
   const rawToken = randomBytes(64).toString('hex');
   const expiresAt = new Date(Date.now() + config.jwt.refreshDays * 24 * 60 * 60 * 1000);
 
-  await db.insert(refreshTokens).values({
+  await executor.insert(refreshTokens).values({
     userId,
     tokenHash: hashToken(rawToken),
     expiresAt,
@@ -103,30 +102,36 @@ export async function createRefreshToken(
   return { rawToken, expiresAt };
 }
 
-export async function revokeRefreshToken(tokenHash: string): Promise<void> {
+// Both helpers skip rows that are already revoked, so a later call can't overwrite the original
+// revoked_at / revoked_reason (the reuse grace reads them).
+export async function revokeRefreshToken(
+  tokenHash: string,
+  reason: RefreshRevokeReason,
+): Promise<void> {
   await db
     .update(refreshTokens)
-    .set({ revokedAt: new Date() })
-    .where(eq(refreshTokens.tokenHash, tokenHash));
+    .set({ revokedAt: new Date(), revokedReason: reason })
+    .where(and(eq(refreshTokens.tokenHash, tokenHash), isNull(refreshTokens.revokedAt)));
 }
 
-export async function revokeAllUserTokens(userId: string): Promise<void> {
+export async function revokeAllUserTokens(
+  userId: string,
+  reason: RefreshRevokeReason,
+): Promise<void> {
   await db
     .update(refreshTokens)
-    .set({ revokedAt: new Date() })
+    .set({ revokedAt: new Date(), revokedReason: reason })
     .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
 }
 
 async function issueAuthResult(user: UserRow): Promise<AuthResult> {
   const accessToken = signAccessToken({ sub: user.id, email: user.email, role: user.role });
   const { rawToken } = await createRefreshToken(user.id);
-  const csrfToken = generateCsrfToken();
 
   return {
     user: toAuthUser(user),
     accessToken,
     refreshToken: rawToken,
-    csrfToken,
   };
 }
 
@@ -194,39 +199,106 @@ export async function loginUser(data: LoginInput): Promise<AuthResult> {
   return issueAuthResult(user);
 }
 
+type RotationOutcome =
+  | { kind: 'rotated'; user: UserRow; rawToken: string }
+  | { kind: 'invalid' }
+  | { kind: 'expired' }
+  | { kind: 'superseded' }
+  | { kind: 'reuse'; userId: string };
+
+/**
+ * Rotation is one conditional UPDATE inside a transaction. Under READ COMMITTED the loser of two
+ * concurrent rotations waits for the winner's commit, re-checks `revoked_at IS NULL` against the
+ * new row version and matches nothing, so exactly one caller wins. The transaction returns an
+ * outcome instead of throwing: an error thrown inside it would roll back any revoke-all done
+ * there, so reuse is acted on after the commit.
+ */
 export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResult> {
   const tokenHash = hashToken(rawOldToken);
 
-  const [tokenRow] = await db
-    .select()
-    .from(refreshTokens)
-    .where(eq(refreshTokens.tokenHash, tokenHash))
-    .limit(1);
+  const outcome = await db.transaction(async (tx): Promise<RotationOutcome> => {
+    // App clock, not SQL now(): expiresAt is app-clock too.
+    const now = new Date();
 
-  if (!tokenRow) {
-    throw new UnauthorizedError('Invalid refresh token');
+    const [won] = await tx
+      .update(refreshTokens)
+      .set({ revokedAt: now, revokedReason: 'ROTATED' })
+      .where(
+        and(
+          eq(refreshTokens.tokenHash, tokenHash),
+          isNull(refreshTokens.revokedAt),
+          gt(refreshTokens.expiresAt, now),
+        ),
+      )
+      .returning({ userId: refreshTokens.userId });
+
+    if (won) {
+      // Re-read the user so the new access token carries the CURRENT database role.
+      const [user] = await tx.select().from(users).where(eq(users.id, won.userId)).limit(1);
+      if (!user) {
+        return { kind: 'invalid' };
+      }
+      const { rawToken } = await createRefreshToken(user.id, tx);
+      return { kind: 'rotated', user, rawToken };
+    }
+
+    const [tokenRow] = await tx
+      .select()
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash))
+      .limit(1);
+
+    if (!tokenRow) {
+      return { kind: 'invalid' };
+    }
+    if (!tokenRow.revokedAt) {
+      return { kind: 'expired' };
+    }
+
+    const graceMs = config.jwt.refreshReuseGraceSeconds * 1000;
+    if (
+      graceMs > 0 &&
+      tokenRow.revokedReason === 'ROTATED' &&
+      now.getTime() - tokenRow.revokedAt.getTime() <= graceMs
+    ) {
+      return { kind: 'superseded' };
+    }
+    return { kind: 'reuse', userId: tokenRow.userId };
+  });
+
+  switch (outcome.kind) {
+    case 'rotated':
+      return {
+        user: toAuthUser(outcome.user),
+        accessToken: signAccessToken({
+          sub: outcome.user.id,
+          email: outcome.user.email,
+          role: outcome.user.role,
+        }),
+        refreshToken: outcome.rawToken,
+      };
+    case 'expired':
+      throw new UnauthorizedError('Refresh token expired');
+    case 'superseded':
+      logger.info({ event: 'refresh', outcome: 'superseded' }, 'Refresh token already rotated');
+      throw new UnauthorizedError('Refresh token already rotated', { reason: 'ROTATED_RECENTLY' });
+    case 'reuse':
+      // Reuse of a revoked token outside the grace window: treat as compromise and kill every
+      // session for this user. Runs after the transaction has committed.
+      logger.warn({ userId: outcome.userId }, 'Refresh token reuse detected');
+      try {
+        await revokeAllUserTokens(outcome.userId, 'REUSE_DETECTED');
+      } catch (err) {
+        // The caller must still get a 401; a 500 here would hide that the token was refused.
+        logger.error(
+          { userId: outcome.userId, err },
+          'Failed to revoke sessions after reuse detection',
+        );
+      }
+      throw new UnauthorizedError('Invalid refresh token');
+    case 'invalid':
+      throw new UnauthorizedError('Invalid refresh token');
   }
-
-  if (tokenRow.revokedAt) {
-    // Reuse of an already-rotated/revoked token: treat as compromise and
-    // kill every session for this user.
-    logger.warn({ userId: tokenRow.userId }, 'Refresh token reuse detected');
-    await revokeAllUserTokens(tokenRow.userId);
-    throw new UnauthorizedError('Invalid refresh token');
-  }
-
-  if (tokenRow.expiresAt.getTime() < Date.now()) {
-    throw new UnauthorizedError('Refresh token expired');
-  }
-
-  await revokeRefreshToken(tokenHash);
-
-  const [user] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
-  if (!user) {
-    throw new UnauthorizedError('Invalid refresh token');
-  }
-
-  return issueAuthResult(user);
 }
 
 export interface GoogleAuthResult extends AuthResult {
@@ -349,5 +421,5 @@ export async function resetPassword(token: string, newPassword: string): Promise
     .set({ usedAt: new Date() })
     .where(eq(passwordResetTokens.id, tokenRow.id));
 
-  await revokeAllUserTokens(tokenRow.userId);
+  await revokeAllUserTokens(tokenRow.userId, 'PASSWORD_RESET');
 }

@@ -63,6 +63,20 @@ jobs:
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/thedrop_test
           JWT_SECRET: ci-test-secret-not-for-production
+      # Real-Postgres lane. vitest.config.ts pins DATABASE_URL to a dead port, so the lane has its
+      # own config and variable. It throws if REALDB_DATABASE_URL is unset, and the check below
+      # fails the job if no test ran or any was skipped.
+      - name: Apply migrations to the service database
+        run: npm run db:migrate -w apps/api
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/thedrop_test
+      - name: Real-DB tests
+        run: |
+          npm run test:realdb -w apps/api -- --reporter=default --reporter=json --outputFile.json=realdb-report.json
+          node -e "const r = require('./apps/api/realdb-report.json'); if (r.numPassedTests < 1 || r.numPendingTests > 0 || r.numTodoTests > 0 || r.numFailedTests > 0) { console.error('real-DB lane incomplete:', r.numPassedTests, 'passed,', r.numFailedTests, 'failed,', r.numPendingTests, 'skipped,', r.numTodoTests, 'todo'); process.exit(1); }"
+        env:
+          REALDB_DATABASE_URL: postgresql://test:test@localhost:5432/thedrop_test
+          JWT_SECRET: ci-test-secret-not-for-production
 
   build:
     runs-on: ubuntu-latest

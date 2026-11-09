@@ -11,10 +11,9 @@
 
 export interface Tokens {
   accessToken: string | null;
-  csrfToken: string | null;
 }
 
-let tokens: Tokens = { accessToken: null, csrfToken: null };
+let tokens: Tokens = { accessToken: null };
 
 export function getTokens(): Tokens {
   return tokens;
@@ -25,5 +24,5 @@ export function setTokens(next: Tokens): void {
 }
 
 export function clearTokens(): void {
-  tokens = { accessToken: null, csrfToken: null };
+  tokens = { accessToken: null };
 }

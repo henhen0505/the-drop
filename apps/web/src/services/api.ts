@@ -58,20 +58,66 @@ apiClient.interceptors.request.use((config) => {
 });
 
 /**
- * Calls POST /auth/refresh directly (bypassing apiClient's interceptors)
- * and updates the in-memory token store on success. Shared by the 401
- * retry-once flow below and by the auth store's explicit silent refresh
- * on mount, so there is exactly one code path that talks to this endpoint.
+ * Not a secret: the server only checks that the header is present. A cross-site page can't add
+ * a custom header without a CORS preflight, which the API refuses. Sent on every refresh and
+ * logout, whatever is in memory, so a reload doesn't lose it.
  */
-export async function refreshAccessToken(): Promise<void> {
-  const { csrfToken } = getTokens();
+const CSRF_HEADER_VALUE = '1';
+
+const REFRESH_LOCK_NAME = 'the-drop:refresh';
+
+async function postRefresh(): Promise<void> {
   const response = await refreshClient.post<RefreshResponse>('/auth/refresh', undefined, {
-    headers: csrfToken ? { [CSRF_HEADER]: csrfToken } : undefined,
+    headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
   });
-  setTokens({
-    accessToken: response.data.data.accessToken,
-    csrfToken: response.data.data.csrfToken,
-  });
+  setTokens({ accessToken: response.data.data.accessToken });
+}
+
+function isRotatedRecently(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 401) return false;
+  const body: unknown = error.response.data;
+  if (!isApiErrorBody(body)) return false;
+  const details = body.error.details;
+  return (
+    typeof details === 'object' &&
+    details !== null &&
+    (details as { reason?: unknown }).reason === 'ROTATED_RECENTLY'
+  );
+}
+
+// One retry, no loop. The 401 means another tab or request rotated the same cookie moments ago;
+// the browser's cookie jar now holds the new token, so the second send carries it.
+async function refreshWithGraceRetry(): Promise<void> {
+  try {
+    await postRefresh();
+  } catch (error) {
+    if (!isRotatedRecently(error)) throw error;
+    await postRefresh();
+  }
+}
+
+// Web Locks serialize refreshes across tabs: each tab then sends the cookie the previous one
+// received. Without the API (older browsers, jsdom) the grace retry above covers the overlap.
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? await locks.request(REFRESH_LOCK_NAME, task) : task();
+}
+
+let pendingRefresh: Promise<void> | null = null;
+
+/**
+ * Calls POST /auth/refresh directly (bypassing apiClient's interceptors) and updates the
+ * in-memory token store on success. It owns the shared in-flight promise, so the interceptor's
+ * 401 flow and the auth store's mount refresh (including React StrictMode's double mount) send
+ * one request between them.
+ */
+export function refreshAccessToken(): Promise<void> {
+  if (!pendingRefresh) {
+    pendingRefresh = withRefreshLock(refreshWithGraceRetry).finally(() => {
+      pendingRefresh = null;
+    });
+  }
+  return pendingRefresh;
 }
 
 function redirectToLogin(): void {
@@ -80,8 +126,6 @@ function redirectToLogin(): void {
     window.location.assign('/login');
   }
 }
-
-let pendingRefresh: Promise<void> | null = null;
 
 type RetryableRequestConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
@@ -120,14 +164,8 @@ apiClient.interceptors.response.use(
     }
     originalRequest._retried = true;
 
-    if (!pendingRefresh) {
-      pendingRefresh = refreshAccessToken().finally(() => {
-        pendingRefresh = null;
-      });
-    }
-
     try {
-      await pendingRefresh;
+      await refreshAccessToken();
     } catch (refreshError) {
       redirectToLogin();
       return Promise.reject(refreshError);
@@ -180,4 +218,4 @@ export const api = {
     unwrapRaw<CursorResponse<T>>(apiClient.get<CursorResponse<T>>(url, config)),
 };
 
-export { CSRF_HEADER };
+export { CSRF_HEADER, CSRF_HEADER_VALUE };

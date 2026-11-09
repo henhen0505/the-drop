@@ -51,7 +51,7 @@ describe('ProtectedRoute', () => {
 
   it('renders the protected content once the session is restored', async () => {
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: { accessToken: 'access-1' },
     });
 
     apiMock.onGet('/users/me').reply(200, {
@@ -142,7 +142,7 @@ describe('AdminRoute', () => {
 
   it('redirects to / when the signed-in user is not an admin', async () => {
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: { accessToken: 'access-1' },
     });
     apiMock.onGet('/users/me').reply(200, {
       data: {
@@ -169,7 +169,7 @@ describe('AdminRoute', () => {
 
   it('renders the admin content for a signed-in ADMIN user', async () => {
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'access-1', csrfToken: 'csrf-1' },
+      data: { accessToken: 'access-1' },
     });
     apiMock.onGet('/users/me').reply(200, {
       data: {

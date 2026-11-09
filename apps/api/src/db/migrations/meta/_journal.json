@@ -57,6 +57,13 @@
       "when": 1793949160025,
       "tag": "0007_follower_count_recount",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793950761951,
+      "tag": "0008_bored_cloak",
+      "breakpoints": true
     }
   ]
 }

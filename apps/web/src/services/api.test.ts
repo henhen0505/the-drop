@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MockAdapter from 'axios-mock-adapter';
-import { api, apiClient, ApiRequestError, refreshClient } from './api';
+import {
+  api,
+  apiClient,
+  ApiRequestError,
+  CSRF_HEADER,
+  CSRF_HEADER_VALUE,
+  refreshAccessToken,
+  refreshClient,
+} from './api';
 import { clearTokens, getTokens, setTokens } from './token-store';
 
 // jsdom's window.location.assign is non-configurable, so it can't be
@@ -42,7 +50,7 @@ describe('apiClient 401 refresh-and-retry', () => {
   });
 
   it('retries the original request exactly once after a successful refresh', async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
 
     let getCallCount = 0;
     apiMock.onGet('/users/me').reply(() => {
@@ -58,18 +66,18 @@ describe('apiClient 401 refresh-and-retry', () => {
     });
 
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+      data: { accessToken: 'fresh-token' },
     });
 
     const result = await api.get('/users/me');
 
     expect(result).toEqual({ id: 'u1' });
     expect(getCallCount).toBe(2); // original 401 + one retry
-    expect(getTokens()).toEqual({ accessToken: 'fresh-token', csrfToken: 'csrf-2' });
+    expect(getTokens()).toEqual({ accessToken: 'fresh-token' });
   });
 
   it('redirects to /login and rejects once refresh also fails', async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
 
     apiMock.onGet('/users/me').reply(401, {
       error: { code: 'UNAUTHORIZED', message: 'Invalid or expired access token' },
@@ -83,16 +91,16 @@ describe('apiClient 401 refresh-and-retry', () => {
     await expect(api.get('/users/me')).rejects.toBeInstanceOf(ApiRequestError);
 
     expect(assignSpy).toHaveBeenCalledWith('/login');
-    expect(getTokens()).toEqual({ accessToken: null, csrfToken: null });
+    expect(getTokens()).toEqual({ accessToken: null });
   });
 
   it('shares a single refresh call across concurrent 401s (no duplicate refresh requests)', async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
 
     let refreshCallCount = 0;
     refreshMock.onPost('/auth/refresh').reply(() => {
       refreshCallCount += 1;
-      return [200, { data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' } }];
+      return [200, { data: { accessToken: 'fresh-token' } }];
     });
 
     apiMock.onGet('/a').reply(() => {
@@ -116,7 +124,7 @@ describe('apiClient 401 refresh-and-retry', () => {
   });
 
   it('does not retry a second time if the retried request 401s again', async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
 
     let getCallCount = 0;
     apiMock.onGet('/users/me').reply(() => {
@@ -124,7 +132,7 @@ describe('apiClient 401 refresh-and-retry', () => {
       return [401, { error: { code: 'UNAUTHORIZED', message: 'still invalid' } }];
     });
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+      data: { accessToken: 'fresh-token' },
     });
 
     const assignSpy = stubLocationAssign();
@@ -205,7 +213,7 @@ describe('apiClient 401 refresh-and-retry', () => {
   });
 
   it('still refreshes once on a 401 from /auth/logout', async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
 
     apiMock.onPost('/auth/logout').reply(() => {
       const { accessToken } = getTokens();
@@ -214,7 +222,7 @@ describe('apiClient 401 refresh-and-retry', () => {
         : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }];
     });
     refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+      data: { accessToken: 'fresh-token' },
     });
 
     await api.post('/auth/logout');
@@ -226,7 +234,7 @@ describe('apiClient 401 refresh-and-retry', () => {
   it.each(['/auth/login/x', '/auth/google/link'])(
     'refreshes once on a 401 from %s (exact match, not prefix)',
     async (path) => {
-      setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+      setTokens({ accessToken: 'expired-token' });
       apiMock
         .onPost(path)
         .reply(() =>
@@ -235,7 +243,7 @@ describe('apiClient 401 refresh-and-retry', () => {
             : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
         );
       refreshMock.onPost('/auth/refresh').reply(200, {
-        data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' },
+        data: { accessToken: 'fresh-token' },
       });
 
       await api.post(path, {});
@@ -245,14 +253,14 @@ describe('apiClient 401 refresh-and-retry', () => {
   );
 
   it("rejects a login 401 immediately while another request's refresh is in flight", async () => {
-    setTokens({ accessToken: 'expired-token', csrfToken: 'csrf-1' });
+    setTokens({ accessToken: 'expired-token' });
     let releaseRefresh: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       releaseRefresh = resolve;
     });
     refreshMock.onPost('/auth/refresh').reply(async () => {
       await gate;
-      return [200, { data: { accessToken: 'fresh-token', csrfToken: 'csrf-2' } }];
+      return [200, { data: { accessToken: 'fresh-token' } }];
     });
     apiMock
       .onGet('/users/me')
@@ -283,6 +291,152 @@ describe('apiClient 401 refresh-and-retry', () => {
     expect(refreshMock.history.post).toHaveLength(1);
     expect(apiMock.history.post).toHaveLength(1);
     expect(assignSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('refreshAccessToken', () => {
+  let apiMock: MockAdapter;
+  let refreshMock: MockAdapter;
+
+  const rotatedRecently = {
+    error: {
+      code: 'UNAUTHORIZED',
+      message: 'Refresh token already rotated',
+      details: { reason: 'ROTATED_RECENTLY' },
+    },
+  };
+
+  beforeEach(() => {
+    apiMock = new MockAdapter(apiClient);
+    refreshMock = new MockAdapter(refreshClient);
+    clearTokens();
+  });
+
+  afterEach(() => {
+    apiMock.restore();
+    refreshMock.restore();
+    restoreLocation();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('sends the X-CSRF-Token header with an empty token store', async () => {
+    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'fresh-token' } });
+
+    await refreshAccessToken();
+
+    expect(refreshMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(getTokens()).toEqual({ accessToken: 'fresh-token' });
+  });
+
+  it('sends one refresh for a mount refresh and an interceptor 401 that overlap', async () => {
+    setTokens({ accessToken: 'expired-token' });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    refreshMock.onPost('/auth/refresh').reply(async () => {
+      await gate;
+      return [200, { data: { accessToken: 'fresh-token' } }];
+    });
+    apiMock
+      .onGet('/users/me')
+      .reply(() =>
+        getTokens().accessToken === 'fresh-token'
+          ? [200, { data: 'me' }]
+          : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
+      );
+
+    const mount = refreshAccessToken();
+    const me = api.get('/users/me');
+    try {
+      await vi.waitFor(() => expect(apiMock.history.get).toHaveLength(1));
+    } finally {
+      release();
+    }
+
+    await Promise.all([mount, me]);
+    expect(refreshMock.history.post).toHaveLength(1);
+  });
+
+  it('retries once on a ROTATED_RECENTLY 401 and then succeeds', async () => {
+    let calls = 0;
+    refreshMock.onPost('/auth/refresh').reply(() => {
+      calls += 1;
+      return calls === 1 ? [401, rotatedRecently] : [200, { data: { accessToken: 'fresh-token' } }];
+    });
+
+    await refreshAccessToken();
+
+    expect(calls).toBe(2);
+    expect(getTokens().accessToken).toBe('fresh-token');
+  });
+
+  it('does not loop when the retry also gets ROTATED_RECENTLY', async () => {
+    refreshMock.onPost('/auth/refresh').reply(401, rotatedRecently);
+
+    await expect(refreshAccessToken()).rejects.toMatchObject({ response: { status: 401 } });
+
+    expect(refreshMock.history.post).toHaveLength(2);
+  });
+
+  it('does not retry other 401s', async () => {
+    refreshMock.onPost('/auth/refresh').reply(401, {
+      error: { code: 'UNAUTHORIZED', message: 'Invalid refresh token' },
+    });
+
+    await expect(refreshAccessToken()).rejects.toBeDefined();
+
+    expect(refreshMock.history.post).toHaveLength(1);
+  });
+
+  it('does not retry a 401 whose details are not an object', async () => {
+    refreshMock.onPost('/auth/refresh').reply(401, {
+      error: { code: 'UNAUTHORIZED', message: 'x', details: 'ROTATED_RECENTLY' },
+    });
+
+    await expect(refreshAccessToken()).rejects.toBeDefined();
+
+    expect(refreshMock.history.post).toHaveLength(1);
+  });
+
+  it('runs the POST inside the Web Lock when navigator.locks exists', async () => {
+    const events: string[] = [];
+    const request = vi.fn(async (_name: string, task: () => Promise<unknown>) => {
+      events.push('lock acquired');
+      const result = await task();
+      events.push('lock released');
+      return result;
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    refreshMock.onPost('/auth/refresh').reply(() => {
+      events.push('post');
+      return [200, { data: { accessToken: 'fresh-token' } }];
+    });
+
+    await refreshAccessToken();
+
+    expect(request).toHaveBeenCalledWith('the-drop:refresh', expect.any(Function));
+    expect(events).toEqual(['lock acquired', 'post', 'lock released']);
+  });
+
+  it('still works without navigator.locks', async () => {
+    vi.stubGlobal('navigator', {});
+    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'fresh-token' } });
+
+    await refreshAccessToken();
+
+    expect(getTokens().accessToken).toBe('fresh-token');
+  });
+
+  it('does not call refresh for a credential 401', async () => {
+    apiMock.onPost('/auth/login').reply(401, {
+      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+    });
+
+    await api.post('/auth/login', {}).catch(() => undefined);
+
+    expect(refreshMock.history.post).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,15 @@
-import { index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { users } from './users';
+
+/** Why a refresh token was revoked. Only ROTATED gets the reuse grace window. */
+export const REFRESH_REVOKE_REASONS = [
+  'ROTATED',
+  'LOGOUT',
+  'REUSE_DETECTED',
+  'PASSWORD_RESET',
+] as const;
+export type RefreshRevokeReason = (typeof REFRESH_REVOKE_REASONS)[number];
 
 /**
  * Refresh token storage for JWT auth (architecture/decisions.md #3).
@@ -16,11 +26,17 @@ export const refreshTokens = pgTable(
     tokenHash: text('token_hash').notNull().unique(), // SHA-256 of the refresh token
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    // NULL for rows revoked before this column existed; they get no reuse grace.
+    revokedReason: text('revoked_reason').$type<RefreshRevokeReason>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('idx_refresh_tokens_user').on(table.userId),
     index('idx_refresh_tokens_expires').on(table.expiresAt),
+    check(
+      'refresh_tokens_revoked_reason_check',
+      sql`${table.revokedReason} IS NULL OR ${table.revokedReason} IN ('ROTATED','LOGOUT','REUSE_DETECTED','PASSWORD_RESET')`,
+    ),
   ],
 );
 

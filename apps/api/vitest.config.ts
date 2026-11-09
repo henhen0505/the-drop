@@ -1,9 +1,11 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Real-Postgres tests run only through vitest.realdb.config.ts (npm run test:realdb).
+    exclude: [...configDefaults.exclude, 'tests/realdb/**'],
     globals: false,
     env: {
       NODE_ENV: 'test',

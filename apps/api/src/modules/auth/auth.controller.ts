@@ -42,7 +42,7 @@ export const register = asyncHandler(async (req, res) => {
   const result = await authService.registerUser(req.body);
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
   res.status(201).json({
-    data: { user: result.user, accessToken: result.accessToken, csrfToken: result.csrfToken },
+    data: { user: result.user, accessToken: result.accessToken },
   });
 });
 
@@ -50,7 +50,7 @@ export const login = asyncHandler(async (req, res) => {
   const result = await authService.loginUser(req.body);
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
   res.status(200).json({
-    data: { user: result.user, accessToken: result.accessToken, csrfToken: result.csrfToken },
+    data: { user: result.user, accessToken: result.accessToken },
   });
 });
 
@@ -61,7 +61,7 @@ export const refresh = asyncHandler(async (req, res) => {
   const result = await authService.rotateRefreshToken(rawToken);
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
   res.status(200).json({
-    data: { accessToken: result.accessToken, csrfToken: result.csrfToken },
+    data: { accessToken: result.accessToken },
   });
 });
 
@@ -70,7 +70,7 @@ export const logout = asyncHandler(async (req, res) => {
   const rawToken = requireRefreshCookie(req);
 
   const tokenHash = createSha256(rawToken);
-  await authService.revokeRefreshToken(tokenHash);
+  await authService.revokeRefreshToken(tokenHash, 'LOGOUT');
 
   res.clearCookie(REFRESH_COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: 0 });
   res.status(204).send();
@@ -83,7 +83,6 @@ export const google = asyncHandler(async (req, res) => {
     data: {
       user: result.user,
       accessToken: result.accessToken,
-      csrfToken: result.csrfToken,
       isNewUser: result.isNewUser,
     },
   });

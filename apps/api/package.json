@@ -10,6 +10,7 @@
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:realdb": "vitest run --config vitest.realdb.config.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed:genres": "tsx src/db/seed/genres.ts"
