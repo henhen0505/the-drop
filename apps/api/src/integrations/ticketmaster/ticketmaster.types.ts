@@ -9,6 +9,9 @@ export interface TicketmasterEventRaw {
     start?: { dateTime?: string; localDate?: string };
     end?: { dateTime?: string };
     status?: { code?: string };
+    // UNVERIFIED path (event IANA zone); see TicketmasterRaw in dedup/extractors.ts. Typed
+    // unknown on purpose: the extractor validates it at runtime, so don't trust it as a string.
+    timezone?: unknown;
   };
   _embedded?: {
     venues?: Array<{
@@ -16,6 +19,10 @@ export interface TicketmasterEventRaw {
       name?: string;
       city?: { name?: string };
       state?: { stateCode?: string };
+      // UNVERIFIED paths (venue IANA zone; coordinates); see dedup/extractors.ts. Typed unknown
+      // on purpose, like the extractor's copy: they are validated at runtime there.
+      timezone?: unknown;
+      location?: { latitude?: unknown; longitude?: unknown };
     }>;
     attractions?: Array<{ name?: string }>;
   };

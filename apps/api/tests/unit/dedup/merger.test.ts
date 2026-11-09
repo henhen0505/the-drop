@@ -302,3 +302,113 @@ describe('age restriction (a curated field only community submissions provide)',
     expect(stepArg(updatesOf(ops, events)[0]!, 'set')).not.toHaveProperty('ageRestriction');
   });
 });
+
+describe('mergeIntoEvent -- row lock and timezone', () => {
+  const LA = 'America/Los_Angeles';
+  const row = {
+    id: 'evt-1',
+    title: 'Knock2 at Brooklyn Mirage',
+    description: null,
+    imageUrl: null,
+    startsAt: new Date('2024-10-17T02:00:00Z'),
+    endsAt: null,
+    venueId: 'v-1',
+    confidence: 'TRUSTED_SOURCE',
+    primarySource: 'TICKETMASTER',
+    fieldProvenance: {},
+    status: 'PUBLISHED',
+    timezone: 'America/New_York',
+    ageRestriction: null,
+  };
+  const COMMUNITY = { sourceType: 'COMMUNITY' as const, externalId: null, rawData: {} };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reads the event FOR NO KEY UPDATE, before any write', async () => {
+    const { tx, ops } = createFakeTx([[row]]);
+
+    await mergeIntoEvent(tx, 'evt-1', incomingEvent(), TM_SOURCE, null);
+
+    const read = ops.find((op) => op.root === 'select');
+    expect(read).toBeDefined();
+    expect(stepArg(read!, 'for')).toBe('no key update');
+    expect(ops.indexOf(read!)).toBe(0);
+  });
+
+  it("sets an unstamped event's zone to its venue's zone without stamping it", async () => {
+    const { tx, ops } = createFakeTx([[row], [{ timezone: LA }]]);
+
+    await mergeIntoEvent(tx, 'evt-1', incomingEvent(), COMMUNITY, 'v-1');
+
+    const set = stepArg(updatesOf(ops, events)[0]!, 'set') as Record<string, unknown>;
+    expect(set.timezone).toBe(LA);
+    expect(set.fieldProvenance).not.toHaveProperty('timezone');
+  });
+
+  it("uses the record's own zone and stamps its source, without reading the venue", async () => {
+    const { tx, ops } = createFakeTx([[row]]);
+
+    await mergeIntoEvent(tx, 'evt-1', incomingEvent({ timezone: LA }), TM_SOURCE, 'v-1');
+
+    const set = stepArg(updatesOf(ops, events)[0]!, 'set') as Record<string, unknown>;
+    expect(set.timezone).toBe(LA);
+    expect(set.fieldProvenance).toMatchObject({ timezone: 'TICKETMASTER' });
+    expect(ops.filter((op) => op.root === 'select')).toHaveLength(1);
+  });
+
+  it('leaves an admin-created event alone even when the venue and record disagree', async () => {
+    const adminRow = {
+      ...row,
+      primarySource: 'ADMIN',
+      confidence: 'ADMIN_VERIFIED',
+      fieldProvenance: { title: 'ADMIN' },
+    };
+    const { tx, ops } = createFakeTx([[adminRow]]);
+
+    await mergeIntoEvent(tx, 'evt-1', incomingEvent({ timezone: LA }), TM_SOURCE, 'v-1');
+
+    const set = stepArg(updatesOf(ops, events)[0]!, 'set') as Record<string, unknown>;
+    expect(set).not.toHaveProperty('timezone');
+  });
+});
+
+describe('createCanonicalEvent -- timezone', () => {
+  const LA = 'America/Los_Angeles';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("takes the record's zone and stamps it", async () => {
+    const { tx, ops } = createFakeTx([[], [{ id: 'evt-new' }]]);
+
+    await createCanonicalEvent(tx, incomingEvent({ timezone: LA }), TM_SOURCE, 'v-1');
+
+    const values = stepArg(insertsInto(ops, events)[0]!, 'values') as Record<string, unknown>;
+    expect(values.timezone).toBe(LA);
+    expect(values.fieldProvenance).toMatchObject({ timezone: 'TICKETMASTER' });
+  });
+
+  it('derives the zone from the resolved venue in the INSERT and does not stamp it', async () => {
+    const { tx, ops } = createFakeTx([[], [{ id: 'evt-new' }]]);
+
+    await createCanonicalEvent(tx, incomingEvent(), TM_SOURCE, 'v-1');
+
+    const values = stepArg(insertsInto(ops, events)[0]!, 'values') as Record<string, unknown>;
+    expect(typeof values.timezone).toBe('object');
+    expect(values.fieldProvenance).not.toHaveProperty('timezone');
+    expect(ops.filter((op) => op.root === 'select')).toHaveLength(1);
+  });
+
+  it('falls back to the column default with no zone and no venue, unstamped', async () => {
+    const { tx, ops } = createFakeTx([[], [{ id: 'evt-new' }]]);
+
+    await createCanonicalEvent(tx, incomingEvent(), TM_SOURCE, null);
+
+    const values = stepArg(insertsInto(ops, events)[0]!, 'values') as Record<string, unknown>;
+    expect(values.timezone).toBe('America/New_York');
+    expect(values.fieldProvenance).not.toHaveProperty('timezone');
+  });
+});

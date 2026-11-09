@@ -51,10 +51,13 @@ export interface ExistingEventFields {
   primarySource: SourceType;
   fieldProvenance: FieldProvenance;
   status: EventStatus;
+  timezone: string;
 }
 
 export interface IncomingFields extends NormalizedEvent {
   resolvedVenueId: string | null;
+  // The resolved venue's current zone (after any PT-a venue fill), null when it has none.
+  resolvedVenueTimezone: string | null;
 }
 
 export interface EventFieldUpdates {
@@ -66,6 +69,7 @@ export interface EventFieldUpdates {
   venueId?: string;
   confidence?: ConfidenceLevel;
   status?: EventStatus;
+  timezone?: string;
 }
 
 export interface FieldMergePlan {
@@ -174,6 +178,30 @@ export function planFieldMerge(
     if (!existing.venueId || outranks(existing, 'venueId', source)) {
       updates.venueId = incoming.resolvedVenueId;
       mark('venueId');
+    }
+  }
+
+  // Timezone (PT-a). An ADMIN-ranked event never changes. Otherwise the incoming record's own zone
+  // fills an event that has no provenance key or outranks the stamped source, and is stamped. With
+  // no zone of its own, an event with no provenance key follows its venue's zone and is NOT stamped:
+  // "no key" is what lets the venue cascade keep updating it. A zone a source just supplied is not
+  // second-guessed by the venue (only reached when the record carries no zone of its own), and the
+  // venue's zone only applies if the event ends up attached to that venue.
+  if (existingRank(existing, 'timezone') !== ADMIN_RANK) {
+    const unstamped = !('timezone' in existing.fieldProvenance);
+    const ownZone = incoming.timezone ?? null;
+    if (ownZone) {
+      if (ownZone !== existing.timezone && (unstamped || outranks(existing, 'timezone', source))) {
+        updates.timezone = ownZone;
+        mark('timezone');
+      }
+    } else if (
+      unstamped &&
+      incoming.resolvedVenueTimezone &&
+      incoming.resolvedVenueTimezone !== existing.timezone &&
+      (updates.venueId ?? existing.venueId) === incoming.resolvedVenueId
+    ) {
+      updates.timezone = incoming.resolvedVenueTimezone;
     }
   }
 

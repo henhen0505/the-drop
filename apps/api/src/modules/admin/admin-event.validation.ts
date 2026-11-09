@@ -1,17 +1,9 @@
 import { z } from 'zod';
 import { EVENT_STATUSES } from '@the-drop/types';
 import { httpUrl } from '../../utils/http-url';
+import { isValidTimeZone } from '../../utils/timezone';
 
 const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
-
-function isValidTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const isoDateTime = z

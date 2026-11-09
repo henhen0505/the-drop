@@ -25,6 +25,12 @@ export interface NormalizedEvent {
   status?: EventStatus;
   // Curated field: only human sources (community submissions) provide it.
   ageRestriction?: string | null;
+  // Optional like `status`: only Ticketmaster's extractor emits these (null when the payload has no
+  // usable value); SeatGeek and community extractors never do. See extractors.ts for the caveats.
+  timezone?: string | null;
+  venueTimezone?: string | null;
+  venueLatitude?: number | null;
+  venueLongitude?: number | null;
 }
 
 export interface CandidateEvent {

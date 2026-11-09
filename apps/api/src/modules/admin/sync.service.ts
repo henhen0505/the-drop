@@ -4,6 +4,7 @@ import { syncStatus } from '../../db/schema/admin';
 import { incomingEvents } from '../../db/schema/event-sources';
 import { fetchAllEvents } from '../../integrations/ticketmaster';
 import { processPendingBatch } from '../../dedup/processor';
+import { takeGeoCounters } from '../../dedup/venue-matcher';
 import { logger } from '../../utils/logger';
 
 // Iterating a fixed list of states (instead of one nationwide query) works around Discovery v2's
@@ -103,6 +104,8 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     eventsSkipped: 0,
   };
 
+  takeGeoCounters(); // discard anything left over from a previous run
+
   try {
     const now = new Date();
     const endDate = new Date(now.getTime() + SYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000);
@@ -124,6 +127,11 @@ export async function syncTicketmaster(): Promise<SyncResult> {
       result.eventsFailed += batch.failed;
       if (batch.processed + batch.failed + batch.skipped === 0) break;
     }
+
+    // PT-a: the Ticketmaster zone/coordinate field paths are unverified. If tmRecordsMissingGeo is close
+    // to the number of Ticketmaster records processed, the paths are wrong (follow-up: confirm against
+    // the first live sync); the extractor treats a missing path as null, so nothing else fails.
+    logger.info({ ...takeGeoCounters(), ...result }, 'Ticketmaster sync summary');
 
     await recordSuccess(result.eventsStaged);
     return result;

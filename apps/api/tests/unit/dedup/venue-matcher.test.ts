@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { events } from '../../../src/db/schema/events';
 import { venues } from '../../../src/db/schema/venues';
 import type { NormalizedEvent } from '../../../src/dedup/types';
-import { resolveVenue } from '../../../src/dedup/venue-matcher';
-import { createFakeTx, insertsInto, stepArg, updatesOf } from '../../helpers/fake-db';
+import {
+  fillVenueGeo,
+  resolveVenue,
+  syncVenueTimezoneToEvents,
+  takeGeoCounters,
+} from '../../../src/dedup/venue-matcher';
+import { createFakeTx, insertsInto, stepArg, updatesOf, whereOf } from '../../helpers/fake-db';
+
+const dialect = new PgDialect();
 
 function incomingEvent(overrides: Partial<NormalizedEvent> = {}): NormalizedEvent {
   return {
@@ -123,5 +132,225 @@ describe('resolveVenue', () => {
     const { slug } = stepArg(created!, 'values') as { slug: string };
     expect(slug).not.toBe('brooklyn-mirage');
     expect(slug.startsWith('brooklyn-mirage-')).toBe(true);
+  });
+});
+
+describe('fillVenueGeo', () => {
+  const LA = 'America/Los_Angeles';
+  const geo = { venueTimezone: LA, venueLatitude: 34.05, venueLongitude: -118.24 };
+
+  beforeEach(() => {
+    takeGeoCounters();
+  });
+
+  it('runs no query when the record carries no usable zone or coordinates', async () => {
+    const { tx, ops } = createFakeTx();
+    expect(await fillVenueGeo(tx, 'v-1', {}, 'TICKETMASTER')).toEqual({
+      timezoneChanged: false,
+      coordinatesChanged: false,
+    });
+    await fillVenueGeo(
+      tx,
+      'v-1',
+      { venueTimezone: null, venueLatitude: null, venueLongitude: null },
+      'TICKETMASTER',
+    );
+    await fillVenueGeo(tx, 'v-1', { venueTimezone: 'Mars/Olympus' }, 'TICKETMASTER');
+    expect(ops).toHaveLength(0);
+  });
+
+  it('skips a coordinate pair that is not finite, out of range, half-present or exactly (0, 0)', async () => {
+    const { tx, ops } = createFakeTx();
+    const pairs: Array<[number | null, number | null]> = [
+      [0, 0],
+      [Number.NaN, 10],
+      [10, Number.POSITIVE_INFINITY],
+      [91, 10],
+      [10, -181],
+      [10, null],
+    ];
+    for (const [lat, lng] of pairs) {
+      await fillVenueGeo(tx, 'v-1', { venueLatitude: lat, venueLongitude: lng }, 'TICKETMASTER');
+    }
+    expect(ops).toHaveLength(0);
+  });
+
+  it('puts the guard in the zone UPDATE WHERE: not ADMIN, null or same source, and a changed value', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'v-1' }], []]);
+
+    const result = await fillVenueGeo(tx, 'v-1', { venueTimezone: LA }, 'TICKETMASTER');
+
+    expect(result).toEqual({ timezoneChanged: true, coordinatesChanged: false });
+    const [update] = updatesOf(ops, venues);
+    expect(stepArg(update!, 'set')).toMatchObject({ timezone: LA });
+    const where = whereOf(update, dialect);
+    expect(where.sql).toContain(`->> 'timezone'`);
+    expect(where.sql).toContain(`<> 'ADMIN'`);
+    expect(where.sql).toContain('is null');
+    expect(where.sql).toContain('is distinct from');
+    expect(where.params).toEqual(expect.arrayContaining(['v-1', 'TICKETMASTER', LA]));
+  });
+
+  it('guards both coordinate columns the same way', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'v-1' }]]);
+
+    const result = await fillVenueGeo(
+      tx,
+      'v-1',
+      { venueLatitude: 34.05, venueLongitude: -118.24 },
+      'TICKETMASTER',
+    );
+
+    expect(result).toEqual({ timezoneChanged: false, coordinatesChanged: true });
+    const [update] = updatesOf(ops, venues);
+    expect(stepArg(update!, 'set')).toMatchObject({ latitude: 34.05, longitude: -118.24 });
+    const where = whereOf(update, dialect);
+    expect(where.sql).toContain(`->> 'latitude'`);
+    expect(where.sql).toContain(`->> 'longitude'`);
+    expect(where.sql).toContain(`<> 'ADMIN'`);
+    expect(where.sql).toContain('is distinct from');
+  });
+
+  it('never binds a value inside a quoted SQL literal', async () => {
+    const { tx, ops } = createFakeTx();
+    await fillVenueGeo(tx, 'v-1', geo, 'TICKETMASTER');
+    expect(ops.length).toBeGreaterThan(0);
+    for (const op of ops) {
+      const { sql: text } = whereOf(op, dialect);
+      for (const literal of text.matchAll(/'([^']*)'/g)) {
+        expect(literal[1]).not.toContain('$');
+      }
+    }
+  });
+
+  it('reports no change and skips the cascade when the guard rejects the zone update', async () => {
+    const { tx, ops } = createFakeTx([[], []]);
+
+    const result = await fillVenueGeo(tx, 'v-1', geo, 'TICKETMASTER');
+
+    expect(result).toEqual({ timezoneChanged: false, coordinatesChanged: false });
+    expect(updatesOf(ops, events)).toHaveLength(0);
+    expect(takeGeoCounters().venuesFilled).toBe(0);
+  });
+
+  it('cascades a changed zone to the venue events and counts the fill', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'v-1' }], [{ id: 'e1' }, { id: 'e2' }], []]);
+
+    await fillVenueGeo(tx, 'v-1', geo, 'TICKETMASTER');
+
+    expect(stepArg(updatesOf(ops, events)[0]!, 'set')).toMatchObject({ timezone: LA });
+    const counters = takeGeoCounters();
+    expect(counters.venuesFilled).toBe(1);
+    expect(counters.eventTimezonesSet).toBe(2);
+  });
+});
+
+describe('syncVenueTimezoneToEvents', () => {
+  it('updates only unstamped, non-admin events at the venue, without stamping', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'e1' }]]);
+
+    const count = await syncVenueTimezoneToEvents(tx, 'v-1', 'America/Chicago');
+
+    expect(count).toBe(1);
+    const [update] = updatesOf(ops, events);
+    const set = stepArg(update!, 'set') as Record<string, unknown>;
+    expect(set).toEqual({ timezone: 'America/Chicago' });
+    const where = whereOf(update, dialect);
+    expect(where.sql).toContain(`? 'timezone'`);
+    expect(where.sql).toContain('is distinct from');
+    expect(where.sql).toMatch(/"confidence" <> \$/);
+    expect(where.sql).toMatch(/"primary_source" <> \$/);
+    expect(where.params).toEqual(
+      expect.arrayContaining(['v-1', 'America/Chicago', 'ADMIN_VERIFIED', 'ADMIN']),
+    );
+  });
+});
+
+describe('resolveVenue -- geo fill, create and counters', () => {
+  const geo = { venueTimezone: 'America/Chicago', venueLatitude: 41.88, venueLongitude: -87.63 };
+
+  beforeEach(() => {
+    takeGeoCounters();
+  });
+
+  it('fills a venue found by Ticketmaster ID before returning', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'v-tm' }], [{ id: 'v-tm' }]]);
+
+    const id = await resolveVenue(
+      tx,
+      incomingEvent({ venueTicketmasterId: 'tm-9', ...geo }),
+      'TICKETMASTER',
+    );
+
+    expect(id).toBe('v-tm');
+    expect(stepArg(updatesOf(ops, venues)[0]!, 'set')).toMatchObject({
+      timezone: 'America/Chicago',
+    });
+  });
+
+  it('runs the fill on the SeatGeek ID path (a no-op while SeatGeek emits no geo)', async () => {
+    const plain = createFakeTx([[{ id: 'v-sg' }]]);
+    await resolveVenue(plain.tx, incomingEvent({ venueSeatgeekId: 'sg-9' }), 'SEATGEEK');
+    expect(plain.ops).toHaveLength(1);
+
+    const withGeo = createFakeTx([[{ id: 'v-sg' }], [{ id: 'v-sg' }]]);
+    await resolveVenue(withGeo.tx, incomingEvent({ venueSeatgeekId: 'sg-9', ...geo }), 'SEATGEEK');
+    expect(updatesOf(withGeo.ops, venues).length).toBeGreaterThan(0);
+  });
+
+  it('fills a venue reused through the fuzzy match', async () => {
+    const { tx, ops } = createFakeTx([
+      [{ id: 'v-1', name: 'The Brooklyn Mirage', ticketmasterId: null, seatgeekId: null }],
+      [{ id: 'v-1' }],
+    ]);
+
+    const id = await resolveVenue(tx, incomingEvent({ ...geo }), 'TICKETMASTER');
+
+    expect(id).toBe('v-1');
+    const sets = updatesOf(ops, venues).map((op) => stepArg(op, 'set') as Record<string, unknown>);
+    expect(sets.some((set) => set.timezone === 'America/Chicago')).toBe(true);
+  });
+
+  it('inserts the zone, coordinates and their provenance on the create path', async () => {
+    const { tx, ops } = createFakeTx([[], [], [{ id: 'v-new' }]]);
+
+    await resolveVenue(tx, incomingEvent({ ...geo }), 'TICKETMASTER');
+
+    expect(stepArg(insertsInto(ops, venues)[0]!, 'values')).toMatchObject({
+      timezone: 'America/Chicago',
+      latitude: 41.88,
+      longitude: -87.63,
+      fieldProvenance: {
+        name: 'TICKETMASTER',
+        city: 'TICKETMASTER',
+        timezone: 'TICKETMASTER',
+        latitude: 'TICKETMASTER',
+        longitude: 'TICKETMASTER',
+      },
+    });
+    expect(takeGeoCounters().venuesFilled).toBe(1);
+  });
+
+  it('inserts null geo and no geo provenance when the record has none', async () => {
+    const { tx, ops } = createFakeTx([[], [], [{ id: 'v-new' }]]);
+
+    await resolveVenue(tx, incomingEvent(), 'COMMUNITY');
+
+    const values = stepArg(insertsInto(ops, venues)[0]!, 'values') as Record<string, unknown>;
+    expect(values.timezone).toBeNull();
+    expect(values.latitude).toBeNull();
+    expect(values.longitude).toBeNull();
+    expect(values.fieldProvenance).toEqual({ name: 'COMMUNITY', city: 'COMMUNITY' });
+  });
+
+  it('counts Ticketmaster records that carry neither zone nor coordinates, and no others', async () => {
+    const tm = createFakeTx([[], [], [{ id: 'v-new' }]]);
+    await resolveVenue(tm.tx, incomingEvent(), 'TICKETMASTER');
+    const community = createFakeTx([[], [], [{ id: 'v-new' }]]);
+    await resolveVenue(community.tx, incomingEvent(), 'COMMUNITY');
+    const withGeo = createFakeTx([[], [], [{ id: 'v-new' }]]);
+    await resolveVenue(withGeo.tx, incomingEvent({ ...geo }), 'TICKETMASTER');
+
+    expect(takeGeoCounters().tmRecordsMissingGeo).toBe(1);
   });
 });

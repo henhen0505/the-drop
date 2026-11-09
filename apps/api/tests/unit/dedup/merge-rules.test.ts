@@ -14,6 +14,7 @@ function existingEvent(overrides: Partial<ExistingEventFields> = {}): ExistingEv
     primarySource: 'TICKETMASTER',
     fieldProvenance: { title: 'TICKETMASTER', startsAt: 'TICKETMASTER', venueId: 'TICKETMASTER' },
     status: 'PUBLISHED',
+    timezone: 'America/New_York',
     ...overrides,
   };
 }
@@ -37,6 +38,7 @@ function incomingFields(overrides: Partial<IncomingFields> = {}): IncomingFields
     sourceUrl: null,
     externalId: null,
     resolvedVenueId: 'v-1',
+    resolvedVenueTimezone: null,
     ...overrides,
   };
 }
@@ -219,5 +221,125 @@ describe('planFieldMerge', () => {
     );
     expect(plan.updates.status).toBeUndefined();
     expect(plan.provenance.status).toBeUndefined();
+  });
+});
+
+describe('planFieldMerge -- timezone', () => {
+  const LA = 'America/Los_Angeles';
+  const CHI = 'America/Chicago';
+
+  it('never changes an ADMIN-ranked event, whatever the incoming zone or venue zone says', () => {
+    const cases = [
+      existingEvent({ fieldProvenance: { timezone: 'ADMIN' } }),
+      existingEvent({ confidence: 'ADMIN_VERIFIED', fieldProvenance: {} }),
+      existingEvent({ primarySource: 'ADMIN', confidence: 'TRUSTED_SOURCE', fieldProvenance: {} }),
+    ];
+    for (const existing of cases) {
+      const plan = planFieldMerge(
+        existing,
+        incomingFields({ timezone: LA, resolvedVenueTimezone: CHI }),
+        'TICKETMASTER',
+      );
+      expect(plan.updates.timezone).toBeUndefined();
+      expect(plan.provenance.timezone).toBe(existing.fieldProvenance.timezone);
+    }
+  });
+
+  it('fills an event with no timezone provenance key from the incoming zone and stamps the source', () => {
+    const plan = planFieldMerge(existingEvent(), incomingFields({ timezone: LA }), 'TICKETMASTER');
+    expect(plan.updates.timezone).toBe(LA);
+    expect(plan.provenance.timezone).toBe('TICKETMASTER');
+  });
+
+  it('lets a higher-ranked source replace a stamped zone, and the same source refresh its own', () => {
+    const fromCommunity = existingEvent({ fieldProvenance: { timezone: 'COMMUNITY' } });
+    expect(
+      planFieldMerge(fromCommunity, incomingFields({ timezone: LA }), 'TICKETMASTER').updates
+        .timezone,
+    ).toBe(LA);
+    const fromTm = existingEvent({ fieldProvenance: { timezone: 'TICKETMASTER' } });
+    expect(
+      planFieldMerge(fromTm, incomingFields({ timezone: LA }), 'TICKETMASTER').updates.timezone,
+    ).toBe(LA);
+  });
+
+  it('does not let a lower-ranked source replace a stamped zone', () => {
+    const fromTm = existingEvent({ fieldProvenance: { timezone: 'TICKETMASTER' } });
+    const plan = planFieldMerge(fromTm, incomingFields({ timezone: LA }), 'SEATGEEK');
+    expect(plan.updates.timezone).toBeUndefined();
+    expect(plan.provenance.timezone).toBe('TICKETMASTER');
+  });
+
+  it('does not stamp when the incoming zone equals the stored one', () => {
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ timezone: 'America/New_York' }),
+      'TICKETMASTER',
+    );
+    expect(plan.updates.timezone).toBeUndefined();
+    expect(plan.provenance.timezone).toBeUndefined();
+  });
+
+  it('follows the venue without stamping when the event has no provenance key and no own zone', () => {
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ timezone: undefined, resolvedVenueTimezone: LA }),
+      'COMMUNITY',
+    );
+    expect(plan.updates.timezone).toBe(LA);
+    expect('timezone' in plan.provenance).toBe(false);
+  });
+
+  it('never stamps a venue-derived zone, even from a Ticketmaster record without its own zone', () => {
+    const plan = planFieldMerge(
+      existingEvent(),
+      incomingFields({ timezone: null, resolvedVenueTimezone: LA }),
+      'TICKETMASTER',
+    );
+    expect(plan.updates.timezone).toBe(LA);
+    expect(plan.provenance.timezone).toBeUndefined();
+  });
+
+  it('leaves a stamped zone alone when only the venue has a different one', () => {
+    const plan = planFieldMerge(
+      existingEvent({ fieldProvenance: { timezone: 'COMMUNITY' } }),
+      incomingFields({ timezone: null, resolvedVenueTimezone: LA }),
+      'COMMUNITY',
+    );
+    expect(plan.updates.timezone).toBeUndefined();
+  });
+
+  it('ignores the venue zone when the event stays attached to a different venue', () => {
+    const plan = planFieldMerge(
+      existingEvent({ venueId: 'v-1', fieldProvenance: { venueId: 'ADMIN' } }),
+      incomingFields({ timezone: null, resolvedVenueId: 'v-2', resolvedVenueTimezone: LA }),
+      'TICKETMASTER',
+    );
+    expect(plan.updates.venueId).toBeUndefined();
+    expect(plan.updates.timezone).toBeUndefined();
+  });
+
+  it('uses the new venue zone when the same merge moves the event to that venue', () => {
+    const plan = planFieldMerge(
+      existingEvent({ venueId: null }),
+      incomingFields({ timezone: null, resolvedVenueId: 'v-2', resolvedVenueTimezone: LA }),
+      'TICKETMASTER',
+    );
+    expect(plan.updates.venueId).toBe('v-2');
+    expect(plan.updates.timezone).toBe(LA);
+  });
+
+  it('does nothing when the venue has no zone or the same zone', () => {
+    expect(
+      planFieldMerge(existingEvent(), incomingFields({ resolvedVenueTimezone: null }), 'COMMUNITY')
+        .updates.timezone,
+    ).toBeUndefined();
+    expect(
+      planFieldMerge(
+        existingEvent(),
+        incomingFields({ resolvedVenueTimezone: 'America/New_York' }),
+        'COMMUNITY',
+      ).updates.timezone,
+    ).toBeUndefined();
   });
 });

@@ -1,10 +1,16 @@
 import type { EventStatus, SourceType } from '@the-drop/types';
+import { isValidTimeZone } from '../utils/timezone';
 import type { NormalizedEvent } from './types';
 
 /*
  * Turns a staged raw payload into the common NormalizedEvent shape. The TM / SG field paths
  * below come from the providers' public API shapes and have not been checked against live
  * responses yet; verify them when the Package 3 adapters land.
+ *
+ * UNVERIFIED (PT-a): dates.timezone, venues[0].timezone and venues[0].location.latitude/longitude
+ * follow Discovery v2's public docs only. No fixture or live response in this repo contains them.
+ * Follow-up: confirm these paths against the first live Ticketmaster sync (the sync summary logs
+ * tmRecordsMissingGeo and venuesFilled so a wrong path shows up there instead of as a silent no-op).
  */
 
 interface TicketmasterRaw {
@@ -16,6 +22,7 @@ interface TicketmasterRaw {
     start?: { dateTime?: string; localDate?: string };
     end?: { dateTime?: string };
     status?: { code?: string };
+    timezone?: unknown;
   };
   _embedded?: {
     venues?: Array<{
@@ -23,6 +30,8 @@ interface TicketmasterRaw {
       name?: string;
       city?: { name?: string };
       state?: { stateCode?: string };
+      timezone?: unknown;
+      location?: { latitude?: unknown; longitude?: unknown };
     }>;
     attractions?: Array<{ name?: string }>;
   };
@@ -75,6 +84,36 @@ function names(list: Array<{ name?: string }> | undefined): string[] {
   return (list ?? []).map((item) => item.name?.trim()).filter((n): n is string => !!n);
 }
 
+/** A non-blank string Intl accepts as a time zone, else null. Never throws. */
+function validZone(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const zone = value.trim();
+  return zone !== '' && isValidTimeZone(zone) ? zone : null;
+}
+
+/**
+ * Finite numbers and non-blank numeric strings only. Number(null) and Number('') are 0, which would
+ * pass a range check and stamp a venue at (0, 0), so the input type is checked before conversion.
+ */
+function parseCoordinate(value: unknown, limit: number): number | null {
+  let parsed: number;
+  if (typeof value === 'number') parsed = value;
+  else if (typeof value === 'string' && value.trim() !== '') parsed = Number(value.trim());
+  else return null;
+  return Number.isFinite(parsed) && Math.abs(parsed) <= limit ? parsed : null;
+}
+
+/** Both coordinates valid or both null; exactly (0, 0) is the "no data" sentinel and is rejected. */
+function parseCoordinatePair(
+  latitude: unknown,
+  longitude: unknown,
+): { latitude: number; longitude: number } | null {
+  const lat = parseCoordinate(latitude, 90);
+  const lng = parseCoordinate(longitude, 180);
+  if (lat === null || lng === null || (lat === 0 && lng === 0)) return null;
+  return { latitude: lat, longitude: lng };
+}
+
 /** Only cancellation/postponement codes override status; 'onsale'/'offsale' carry no status change. */
 function mapTicketmasterStatus(code: string | undefined): EventStatus | undefined {
   switch (code) {
@@ -92,6 +131,8 @@ function fromTicketmaster(raw: TicketmasterRaw): NormalizedEvent {
   const venue = raw._embedded?.venues?.[0];
   const image = raw.images?.slice().sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
   const price = raw.priceRanges?.[0];
+  const venueTimezone = validZone(venue?.timezone);
+  const coordinates = parseCoordinatePair(venue?.location?.latitude, venue?.location?.longitude);
 
   return {
     title: raw.name?.trim() ?? '',
@@ -111,6 +152,10 @@ function fromTicketmaster(raw: TicketmasterRaw): NormalizedEvent {
     sourceUrl: raw.url ?? null,
     externalId: raw.id ?? null,
     status: mapTicketmasterStatus(raw.dates?.status?.code),
+    timezone: validZone(raw.dates?.timezone) ?? venueTimezone,
+    venueTimezone,
+    venueLatitude: coordinates?.latitude ?? null,
+    venueLongitude: coordinates?.longitude ?? null,
   };
 }
 

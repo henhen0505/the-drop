@@ -2,12 +2,18 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { SourceType, VendorClassification } from '@the-drop/types';
 import { eventExternalIds, eventSources } from '../db/schema/event-sources';
 import { events } from '../db/schema/events';
+import { venues } from '../db/schema/venues';
 import { ticketLinks } from '../db/schema/ticket-links';
 import { slugify, slugifyWithSuffix } from '../utils/slug';
 import { linkArtistsToEvent } from './artist-linker';
 import { confidenceForSource, planFieldMerge } from './merge-rules';
 import type { ExistingEventFields } from './merge-rules';
 import type { DbTx, NormalizedEvent, SourceRecord } from './types';
+import { countEventTimezonesSet } from './venue-matcher';
+
+// The events.timezone column default (db/schema/events.ts), used when neither the record nor its
+// venue has a zone. Keep in sync with the column.
+const DEFAULT_EVENT_TIMEZONE = 'America/New_York';
 
 const VENDORS: Partial<Record<SourceType, { name: string; classification: VendorClassification }>> =
   {
@@ -94,7 +100,15 @@ export async function mergeIntoEvent(
   source: SourceRecord,
   resolvedVenueId: string | null,
 ): Promise<void> {
-  const [event] = await tx.select().from(events).where(eq(events.id, eventId)).limit(1);
+  // Row lock (FOR NO KEY UPDATE): an admin PATCH takes the same lock, so a sync that planned before an
+  // admin edit can no longer write after it and revert the edit and its ADMIN stamp. Lock order is the
+  // dedup advisory lock first, then this row; admin PATCH takes only the row lock, so there is no cycle.
+  const [event] = await tx
+    .select()
+    .from(events)
+    .where(eq(events.id, eventId))
+    .limit(1)
+    .for('no key update');
   if (!event) throw new Error(`Cannot merge into missing event ${eventId}`);
 
   const existing: ExistingEventFields = {
@@ -108,8 +122,25 @@ export async function mergeIntoEvent(
     primarySource: event.primarySource,
     fieldProvenance: (event.fieldProvenance ?? {}) as Record<string, string>,
     status: event.status,
+    timezone: event.timezone,
   };
-  const plan = planFieldMerge(existing, { ...incoming, resolvedVenueId }, source.sourceType);
+  // The venue's zone is only read when the record carries none of its own (resolveVenue has already
+  // filled the venue in this transaction, so this sees the current value).
+  let resolvedVenueTimezone: string | null = null;
+  if (resolvedVenueId && !incoming.timezone) {
+    const [venue] = await tx
+      .select({ timezone: venues.timezone })
+      .from(venues)
+      .where(eq(venues.id, resolvedVenueId))
+      .limit(1);
+    resolvedVenueTimezone = venue?.timezone ?? null;
+  }
+  const plan = planFieldMerge(
+    existing,
+    { ...incoming, resolvedVenueId, resolvedVenueTimezone },
+    source.sourceType,
+  );
+  if (plan.updates.timezone) countEventTimezonesSet();
 
   await tx
     .update(events)
@@ -162,6 +193,17 @@ export async function createCanonicalEvent(
   if (incoming.endsAt) provenance.endsAt = source.sourceType;
   if (resolvedVenueId) provenance.venueId = source.sourceType;
   if (incoming.status) provenance.status = source.sourceType;
+  // Only a zone the record itself supplied is stamped; a venue-derived zone stays unstamped so it
+  // keeps following the venue.
+  if (incoming.timezone) provenance.timezone = source.sourceType;
+
+  // Record zone, else the resolved venue's zone, else the column default. The venue lookup is a
+  // subquery in the INSERT so it needs no extra round trip.
+  const timezone = incoming.timezone
+    ? incoming.timezone
+    : resolvedVenueId
+      ? sql`coalesce((select ${venues.timezone} from ${venues} where ${venues.id} = ${resolvedVenueId}), ${DEFAULT_EVENT_TIMEZONE})`
+      : DEFAULT_EVENT_TIMEZONE;
 
   const slug = await generateEventSlug(tx, incoming.title, startsAt);
   const [created] = await tx
@@ -174,6 +216,7 @@ export async function createCanonicalEvent(
       startsAt,
       endsAt: incoming.endsAt ? new Date(incoming.endsAt) : null,
       venueId: resolvedVenueId,
+      timezone,
       ageRestriction: incoming.ageRestriction ?? null,
       primarySource: source.sourceType,
       sourceUrl: incoming.sourceUrl,
