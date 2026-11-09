@@ -73,3 +73,12 @@ export class RateLimitedError extends AppError {
     super(message, details);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  readonly statusCode = 503;
+  readonly code = 'SERVICE_UNAVAILABLE';
+
+  constructor(message = 'Service temporarily unavailable', details?: unknown) {
+    super(message, details);
+  }
+}

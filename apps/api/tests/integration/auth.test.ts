@@ -96,7 +96,12 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
 import { createApp } from '../../src/app';
 import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
-import { UnauthorizedError } from '../../src/utils/errors';
+import {
+  ConflictError,
+  NotImplementedError,
+  ServiceUnavailableError,
+  UnauthorizedError,
+} from '../../src/utils/errors';
 
 const app = createApp();
 
@@ -336,6 +341,62 @@ describe('POST /api/v1/auth/google', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.isNewUser).toBe(true);
+  });
+
+  it('sets the refresh cookie with the same flags as login', async () => {
+    vi.mocked(authService.loginOrRegisterWithGoogle).mockResolvedValue({
+      user: {
+        id: 'u1',
+        email: 'test@test.com',
+        displayName: 'Test',
+        role: 'USER',
+        avatarUrl: null,
+      },
+      accessToken: 'at-g',
+      refreshToken: 'rt-g',
+      isNewUser: false,
+    });
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'some-google-id-token' });
+
+    const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).join('; ');
+    expect(cookie).toContain('refreshToken=rt-g');
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('SameSite=Strict');
+    expect(cookie).toContain('Path=/api/v1/auth');
+  });
+
+  it.each([
+    [new UnauthorizedError('Google sign-in failed. Please try again.'), 401, 'UNAUTHORIZED'],
+    [
+      new ConflictError(
+        'An account with this email already exists. Sign in with the method you used to create it.',
+      ),
+      409,
+      'CONFLICT',
+    ],
+    [
+      new NotImplementedError('Google sign-in is not configured on this server'),
+      501,
+      'NOT_IMPLEMENTED',
+    ],
+    [
+      new ServiceUnavailableError('Google sign-in is temporarily unavailable.'),
+      503,
+      'SERVICE_UNAVAILABLE',
+    ],
+  ])('maps %s to the error envelope', async (error, status, code) => {
+    vi.mocked(authService.loginOrRegisterWithGoogle).mockRejectedValue(error);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'some-google-id-token' });
+
+    expect(res.status).toBe(status);
+    expect(res.body.error).toMatchObject({ code, message: error.message });
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
   it('returns 400 for an empty idToken', async () => {

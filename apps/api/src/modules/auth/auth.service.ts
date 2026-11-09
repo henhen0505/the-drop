@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt, { type SignOptions } from 'jsonwebtoken';
-import { OAuth2Client } from 'google-auth-library';
+import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { UserRole } from '@the-drop/types';
 import { config } from '../../config/index';
@@ -9,9 +9,12 @@ import { db, type Database } from '../../db/client';
 import { users } from '../../db/schema/users';
 import { refreshTokens, passwordResetTokens, type RefreshRevokeReason } from '../../db/schema/auth';
 import { logger } from '../../utils/logger';
+import { isCheckViolation, isUniqueViolation } from '../../utils/pg-error';
+import { emailSchema } from './auth.validation';
 import {
   ConflictError,
   NotImplementedError,
+  ServiceUnavailableError,
   UnauthorizedError,
   ValidationError,
 } from '../../utils/errors';
@@ -306,69 +309,183 @@ export interface GoogleAuthResult extends AuthResult {
   isNewUser: boolean;
 }
 
+const GOOGLE_FAILED_MESSAGE = 'Google sign-in failed. Please try again.';
+const GOOGLE_COLLISION_MESSAGE =
+  'An account with this email already exists. Sign in with the method you used to create it.';
+const GOOGLE_EMAIL_UNUSABLE_MESSAGE = "This Google account's email address can't be used here";
+const DISPLAY_NAME_MAX = 100;
+
+type GoogleRejectReason = 'audience_mismatch' | 'expired' | 'signature' | 'malformed' | 'other';
+
+// One client per process. It holds no per-request state beyond the cached Google signing keys,
+// which are public. Rebuilt only if the configured client ID changes.
+let googleClient: { clientId: string; client: OAuth2Client } | undefined;
+
+function getGoogleClient(clientId: string): OAuth2Client {
+  if (!googleClient || googleClient.clientId !== clientId) {
+    googleClient = { clientId, client: new OAuth2Client(clientId) };
+  }
+  return googleClient.client;
+}
+
+/**
+ * Maps a verifyIdToken failure to a coarse category for logging. Matches on library message
+ * prefixes only; anything unrecognized is 'other'. The message itself is never returned or
+ * logged (it can embed the token or payload), and this function never throws.
+ */
+function classifyGoogleError(err: unknown): GoogleRejectReason {
+  try {
+    const message = (err as { message?: unknown } | null | undefined)?.message;
+    if (typeof message !== 'string') return 'other';
+    if (message.startsWith('Wrong recipient')) return 'audience_mismatch';
+    if (message.startsWith('Token used too late')) return 'expired';
+    if (message.startsWith('Invalid token signature') || message.startsWith('No pem found')) {
+      return 'signature';
+    }
+    if (message.startsWith('Wrong number of segments') || message.startsWith("Can't parse token")) {
+      return 'malformed';
+    }
+    return 'other';
+  } catch {
+    return 'other';
+  }
+}
+
+/** Caps at DISPLAY_NAME_MAX UTF-16 units (what zod's max() counts) without splitting a surrogate pair. */
+function truncateDisplayName(value: string): string {
+  if (value.length <= DISPLAY_NAME_MAX) return value;
+  const last = value.charCodeAt(DISPLAY_NAME_MAX - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? DISPLAY_NAME_MAX - 1 : DISPLAY_NAME_MAX;
+  return value.slice(0, end);
+}
+
+/**
+ * The account is identified by the ID token's `sub` only. A row found by email is never signed
+ * in: it is a collision (409). Sessions are issued only for a `google_id = sub` match or for a
+ * row this request inserted. Nothing from the Google library (message, stack, payload) or the
+ * token is logged or returned.
+ */
 export async function loginOrRegisterWithGoogle(idToken: string): Promise<GoogleAuthResult> {
   const clientId = config.google.clientId;
   if (!clientId) {
     throw new NotImplementedError('Google sign-in is not configured on this server');
   }
 
-  const client = new OAuth2Client(clientId);
-  const ticket = await client.verifyIdToken({ idToken, audience: clientId });
-  const payload = ticket.getPayload();
+  const client = getGoogleClient(clientId);
+
+  try {
+    await client.getFederatedSignonCertsAsync();
+  } catch {
+    logger.error({ event: 'google_sign_in', outcome: 'unavailable' }, 'Google sign-in unavailable');
+    throw new ServiceUnavailableError('Google sign-in is temporarily unavailable.');
+  }
+
+  let payload: TokenPayload | undefined;
+  try {
+    const ticket = await client.verifyIdToken({ idToken, audience: clientId });
+    payload = ticket.getPayload();
+  } catch (err) {
+    const reason = classifyGoogleError(err);
+    const fields = { event: 'google_sign_in', outcome: 'rejected_invalid', reason };
+    if (reason === 'audience_mismatch') {
+      // Frontend and backend client IDs differ.
+      logger.error(fields, 'Google sign-in rejected');
+    } else {
+      logger.warn(fields, 'Google sign-in rejected');
+    }
+    throw new UnauthorizedError(GOOGLE_FAILED_MESSAGE);
+  }
 
   if (!payload?.sub || !payload.email) {
-    throw new UnauthorizedError('Invalid Google ID token');
+    logger.warn(
+      { event: 'google_sign_in', outcome: 'rejected_invalid', reason: 'missing_claims' },
+      'Google sign-in rejected',
+    );
+    throw new UnauthorizedError(GOOGLE_FAILED_MESSAGE);
   }
 
   const googleId = payload.sub;
-  const email = payload.email;
-  const displayName = payload.name ?? email;
-  const avatarUrl = payload.picture ?? null;
 
+  // sub is the identity. A Google-side email change is ignored and users.email is not rewritten.
   const [byGoogleId] = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
-
   if (byGoogleId) {
     return { ...(await issueAuthResult(byGoogleId)), isNewUser: false };
   }
 
-  const byEmail = await findUserByEmail(email);
-
-  if (byEmail) {
-    // Existing account (password and/or a stale Google link) matched by
-    // email: link this Google ID without touching anything else.
-    if (!byEmail.googleId) {
-      const [linked] = await db
-        .update(users)
-        .set({ googleId, emailVerified: true, updatedAt: new Date() })
-        .where(eq(users.id, byEmail.id))
-        .returning();
-
-      if (!linked) {
-        throw new Error('Failed to link Google account');
-      }
-
-      return { ...(await issueAuthResult(linked)), isNewUser: false };
-    }
-
-    return { ...(await issueAuthResult(byEmail)), isNewUser: false };
+  // Checked after the sub lookup on purpose: a returning user is identified by sub, not email.
+  if (payload.email_verified !== true) {
+    logger.info(
+      { event: 'google_sign_in', outcome: 'rejected_unverified' },
+      'Google sign-in rejected',
+    );
+    throw new UnauthorizedError("This Google account's email address isn't verified.");
   }
 
-  const [created] = await db
-    .insert(users)
-    .values({
-      email,
-      passwordHash: null,
-      displayName,
-      avatarUrl,
-      googleId,
-      emailVerified: true,
-    })
-    .returning();
+  const parsedEmail = emailSchema.safeParse(payload.email);
+  if (!parsedEmail.success) {
+    logger.warn(
+      { event: 'google_sign_in', outcome: 'rejected_email_unusable' },
+      'Google sign-in rejected',
+    );
+    throw new UnauthorizedError(GOOGLE_EMAIL_UNUSABLE_MESSAGE);
+  }
+  const email = parsedEmail.data;
+
+  const byEmail = await findUserByEmail(email);
+  if (byEmail) {
+    logger.info(
+      { event: 'google_sign_in', outcome: 'rejected_collision', userId: byEmail.id },
+      'Google sign-in rejected',
+    );
+    throw new ConflictError(GOOGLE_COLLISION_MESSAGE);
+  }
+
+  let created: UserRow | undefined;
+  try {
+    [created] = await db
+      .insert(users)
+      .values({
+        email,
+        passwordHash: null,
+        displayName: truncateDisplayName(payload.name?.trim() || email),
+        avatarUrl: payload.picture ?? null,
+        googleId,
+        emailVerified: true,
+      })
+      .returning();
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      // Lost a race. Re-select by google_id only: a row for this sub is this identity. Anything
+      // else (an email-only conflict) is a collision and never signs in.
+      const [raced] = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
+      if (raced) {
+        return { ...(await issueAuthResult(raced)), isNewUser: false };
+      }
+      logger.info(
+        { event: 'google_sign_in', outcome: 'rejected_collision' },
+        'Google sign-in rejected',
+      );
+      throw new ConflictError(GOOGLE_COLLISION_MESSAGE);
+    }
+    if (isCheckViolation(err)) {
+      // The email passed zod but the database refused it (e.g. a normalization CHECK).
+      logger.error(
+        { event: 'google_sign_in', outcome: 'rejected_email_check' },
+        'Google email failed a database check',
+      );
+      throw new UnauthorizedError(GOOGLE_EMAIL_UNUSABLE_MESSAGE);
+    }
+    throw err;
+  }
 
   if (!created) {
     throw new Error('Failed to create user');
   }
 
+  logger.info(
+    { event: 'google_sign_in', outcome: 'created', userId: created.id },
+    'Google account created',
+  );
   return { ...(await issueAuthResult(created)), isNewUser: true };
 }
 

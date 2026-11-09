@@ -2,13 +2,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import jwt from 'jsonwebtoken';
 
-vi.mock('../../../../src/db/client', () => ({ db: { transaction: vi.fn(), update: vi.fn() } }));
+vi.mock('../../../../src/db/client', () => ({
+  db: {
+    transaction: vi.fn(),
+    update: vi.fn(),
+    select: vi.fn(),
+    insert: vi.fn(),
+    delete: vi.fn(),
+    execute: vi.fn(),
+  },
+}));
+
+const googleMock = vi.hoisted(() => ({
+  getFederatedSignonCertsAsync: vi.fn(),
+  verifyIdToken: vi.fn(),
+  constructed: vi.fn(),
+}));
+vi.mock('google-auth-library', () => ({
+  OAuth2Client: class {
+    constructor(clientId: string) {
+      googleMock.constructed(clientId);
+    }
+    getFederatedSignonCertsAsync = googleMock.getFederatedSignonCertsAsync;
+    verifyIdToken = googleMock.verifyIdToken;
+  },
+}));
 vi.mock('../../../../src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 import { config } from '../../../../src/config/index';
 import { db } from '../../../../src/db/client';
+import { users } from '../../../../src/db/schema/users';
 import { refreshTokens } from '../../../../src/db/schema/auth';
 import { logger } from '../../../../src/utils/logger';
 import {
@@ -19,18 +44,25 @@ import {
   signAccessToken,
   verifyAccessToken,
 } from '../../../../src/modules/auth/auth.service';
-import { NotImplementedError, UnauthorizedError } from '../../../../src/utils/errors';
+import {
+  ConflictError,
+  NotImplementedError,
+  ServiceUnavailableError,
+  UnauthorizedError,
+} from '../../../../src/utils/errors';
 import {
   createFakeTx,
   fakeChain,
   insertsInto,
+  installFakeDb,
   stepArg,
   updatesOf,
   whereOf,
 } from '../../../helpers/fake-db';
-import type { RecordedStep } from '../../../helpers/fake-db';
+import type { OpResolver, RecordedOp, RecordedStep } from '../../../helpers/fake-db';
 
 const dialect = new PgDialect();
+const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
 
 describe('signAccessToken / verifyAccessToken', () => {
   it('round-trips the payload through a signed JWT', () => {
@@ -64,8 +96,351 @@ describe('signAccessToken / verifyAccessToken', () => {
 });
 
 describe('loginOrRegisterWithGoogle', () => {
+  const CLIENT_ID = 'test-client.apps.googleusercontent.com';
+  const SUB = 'google-sub-123';
+  const TOKEN = 'header.payload.signature-secret-token';
+  const googleConfig = config.google as { clientId?: string };
+  const originalClientId = googleConfig.clientId;
+
+  function row(overrides: Record<string, unknown> = {}) {
+    return {
+      id: USER_ID,
+      email: 'ada@example.com',
+      displayName: 'Ada',
+      role: 'USER',
+      avatarUrl: null,
+      googleId: null,
+      passwordHash: null,
+      ...overrides,
+    };
+  }
+
+  function claims(overrides: Record<string, unknown> = {}) {
+    return {
+      sub: SUB,
+      email: 'ada@example.com',
+      email_verified: true,
+      name: 'Ada',
+      picture: 'https://example.com/a.png',
+      ...overrides,
+    };
+  }
+
+  /** Queue: results are consumed in call order (selects, inserts, updates). */
+  function run(results: unknown[], resolver?: OpResolver) {
+    return installFakeDb(db as never, results, resolver);
+  }
+
+  function loggedValues(): string {
+    return JSON.stringify([
+      vi.mocked(logger.info).mock.calls,
+      vi.mocked(logger.warn).mock.calls,
+      vi.mocked(logger.error).mock.calls,
+    ]);
+  }
+
+  function expectNoSession(ops: RecordedOp[]) {
+    expect(insertsInto(ops, refreshTokens)).toHaveLength(0);
+    expect(ops.filter((op) => op.root === 'update')).toHaveLength(0);
+  }
+
+  beforeEach(() => {
+    googleConfig.clientId = CLIENT_ID;
+    googleMock.getFederatedSignonCertsAsync.mockResolvedValue({});
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => claims() });
+  });
+
+  afterEach(() => {
+    googleConfig.clientId = originalClientId;
+    vi.resetAllMocks();
+  });
+
   it('throws NotImplementedError when GOOGLE_CLIENT_ID is not configured', async () => {
+    googleConfig.clientId = undefined;
     await expect(loginOrRegisterWithGoogle('some-id-token')).rejects.toThrow(NotImplementedError);
+  });
+
+  it('503s when the Google signing keys cannot be fetched, logging only the outcome', async () => {
+    googleMock.getFederatedSignonCertsAsync.mockRejectedValue(
+      new Error(`connect failed for ${TOKEN}`),
+    );
+    const { ops } = run([]);
+
+    const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ServiceUnavailableError);
+    expect((err as ServiceUnavailableError).statusCode).toBe(503);
+    expect(logger.error).toHaveBeenCalledWith(
+      { event: 'google_sign_in', outcome: 'unavailable' },
+      expect.any(String),
+    );
+    expect(loggedValues()).not.toContain(TOKEN);
+    expect(googleMock.verifyIdToken).not.toHaveBeenCalled();
+    expect(ops).toHaveLength(0);
+  });
+
+  it.each([
+    ['Wrong recipient, payload audience != requiredAudience', 'audience_mismatch', 'error'],
+    ['Token used too late, 100 > 50: {"sub":"x"}', 'expired', 'warn'],
+    ['Invalid token signature: a.b.c', 'signature', 'warn'],
+    ['Wrong number of segments in token: a.b', 'malformed', 'warn'],
+    ['something the library invented later', 'other', 'warn'],
+  ] as const)(
+    'turns a verifyIdToken failure (%s) into a 401 and logs only the category',
+    async (message, reason, level) => {
+      googleMock.verifyIdToken.mockRejectedValue(new Error(`${message} ${TOKEN} ada@example.com`));
+      const { ops } = run([]);
+
+      const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).message).toBe('Google sign-in failed. Please try again.');
+      expect(logger[level]).toHaveBeenCalledWith(
+        { event: 'google_sign_in', outcome: 'rejected_invalid', reason },
+        expect.any(String),
+      );
+      const logged = loggedValues();
+      expect(logged).not.toContain(TOKEN);
+      expect(logged).not.toContain('ada@example.com');
+      expect(ops).toHaveLength(0);
+    },
+  );
+
+  it('classifies a non-Error rejection as other and still 401s', async () => {
+    googleMock.verifyIdToken.mockRejectedValue(undefined);
+    run([]);
+    await expect(loginOrRegisterWithGoogle(TOKEN)).rejects.toThrow(UnauthorizedError);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { event: 'google_sign_in', outcome: 'rejected_invalid', reason: 'other' },
+      expect.any(String),
+    );
+  });
+
+  it.each([
+    ['sub', claims({ sub: undefined })],
+    ['email', claims({ email: undefined })],
+    ['payload', undefined],
+  ])('401s when the token has no %s', async (_name, payload) => {
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => payload });
+    const { ops } = run([]);
+    await expect(loginOrRegisterWithGoogle(TOKEN)).rejects.toThrow(UnauthorizedError);
+    expect(ops).toHaveLength(0);
+  });
+
+  it.each([
+    ['the email changed', claims({ email: 'new-address@example.com' })],
+    ['email_verified is false', claims({ email_verified: false })],
+    ['email_verified is missing', claims({ email_verified: undefined })],
+  ])('signs in a returning sub with isNewUser false when %s', async (_name, payload) => {
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => payload });
+    const { ops } = run([[row({ googleId: SUB })], []]);
+
+    const result = await loginOrRegisterWithGoogle(TOKEN);
+
+    expect(result.isNewUser).toBe(false);
+    expect(result.user.id).toBe(USER_ID);
+    // Only the sub lookup ran: no email lookup, no user write.
+    expect(ops.filter((op) => op.root === 'select')).toHaveLength(1);
+    expect(insertsInto(ops, users)).toHaveLength(0);
+    expect(ops.filter((op) => op.root === 'update')).toHaveLength(0);
+    expect(insertsInto(ops, refreshTokens)).toHaveLength(1);
+    expect(whereOf(ops[0], dialect as never).sql).toContain('"google_id"');
+  });
+
+  it.each([false, undefined])(
+    'rejects a new user whose email_verified is %s with a 401 and no insert',
+    async (verified) => {
+      googleMock.verifyIdToken.mockResolvedValue({
+        getPayload: () => claims({ email_verified: verified }),
+      });
+      const { ops } = run([[]]);
+
+      const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).message).toBe(
+        "This Google account's email address isn't verified.",
+      );
+      expect(insertsInto(ops, users)).toHaveLength(0);
+      expectNoSession(ops);
+      // The email was never looked up either: an unverified claim must not reach the collision path.
+      expect(ops.filter((op) => op.root === 'select')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['a password account', row({ passwordHash: 'hash' })],
+    ['an account with no google_id and no password', row()],
+    ['an account with a different google_id', row({ googleId: 'other-sub' })],
+  ])('409s on an email collision with %s: no update, no session', async (_name, existing) => {
+    const { ops } = run([[], [existing]]);
+
+    const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as ConflictError).statusCode).toBe(409);
+    expect(insertsInto(ops, users)).toHaveLength(0);
+    expectNoSession(ops);
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'google_sign_in', outcome: 'rejected_collision', userId: USER_ID },
+      expect.any(String),
+    );
+  });
+
+  it('creates a new user with emailVerified true and isNewUser true', async () => {
+    const created = row({ googleId: SUB, avatarUrl: 'https://example.com/a.png' });
+    const { ops } = run([[], [], [created], []]);
+
+    const result = await loginOrRegisterWithGoogle(TOKEN);
+
+    expect(result.isNewUser).toBe(true);
+    const [insert] = insertsInto(ops, users);
+    expect(stepArg(insert!, 'values')).toEqual({
+      email: 'ada@example.com',
+      passwordHash: null,
+      displayName: 'Ada',
+      avatarUrl: 'https://example.com/a.png',
+      googleId: SUB,
+      emailVerified: true,
+    });
+    expect(insertsInto(ops, refreshTokens)).toHaveLength(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'google_sign_in', outcome: 'created', userId: USER_ID },
+      expect.any(String),
+    );
+  });
+
+  it('caps displayName at 100 and falls back to the email when the name is blank', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({
+      getPayload: () => claims({ name: 'x'.repeat(150), picture: undefined }),
+    });
+    const first = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const firstValues = stepArg(insertsInto(first.ops, users)[0]!, 'values') as {
+      displayName: string;
+      avatarUrl: unknown;
+    };
+    expect(firstValues.displayName).toBe('x'.repeat(100));
+    expect(firstValues.avatarUrl).toBeNull();
+
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => claims({ name: '   ' }) });
+    const second = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const secondValues = stepArg(insertsInto(second.ops, users)[0]!, 'values') as {
+      displayName: string;
+    };
+    expect(secondValues.displayName).toBe('ada@example.com');
+  });
+
+  it('does not split a surrogate pair when capping displayName', async () => {
+    const name = `${'x'.repeat(99)}\u{1F3B6}`;
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => claims({ name }) });
+    const { ops } = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const values = stepArg(insertsInto(ops, users)[0]!, 'values') as { displayName: string };
+    expect(values.displayName).toBe('x'.repeat(99));
+  });
+
+  /** Resolver that fails the users insert and answers the rest from a queue. */
+  function failingInsert(error: unknown, rest: unknown[]) {
+    const queue = [...rest];
+    return (op: RecordedOp) => {
+      if (op.root === 'insert' && op.steps[0]?.args[0] === users) return Promise.reject(error);
+      return queue.length > 0 ? queue.shift() : [];
+    };
+  }
+
+  const uniqueViolation = Object.assign(new Error('duplicate key'), { code: '23505' });
+
+  it('re-selects by google_id after a unique violation and signs that row in as existing', async () => {
+    const { ops } = run([], failingInsert(uniqueViolation, [[], [], [row({ googleId: SUB })], []]));
+
+    const result = await loginOrRegisterWithGoogle(TOKEN);
+
+    expect(result.isNewUser).toBe(false);
+    const selects = ops.filter((op) => op.root === 'select');
+    expect(selects).toHaveLength(3);
+    const reselect = whereOf(selects[2], dialect as never);
+    expect(reselect.sql).toContain('"google_id"');
+    expect(reselect.sql).not.toContain('"email"');
+    expect(reselect.params).toEqual([SUB]);
+  });
+
+  it('unwraps a DrizzleQueryError-style cause when detecting the unique violation', async () => {
+    const wrapped = Object.assign(new Error('Failed query: insert ... params: ada@example.com'), {
+      cause: uniqueViolation,
+    });
+    run([], failingInsert(wrapped, [[], [], [row({ googleId: SUB })], []]));
+    await expect(loginOrRegisterWithGoogle(TOKEN)).resolves.toMatchObject({ isNewUser: false });
+  });
+
+  it('409s when the unique violation is an email-only conflict (no google_id row)', async () => {
+    const { ops } = run([], failingInsert(uniqueViolation, [[], [], []]));
+
+    await expect(loginOrRegisterWithGoogle(TOKEN)).rejects.toThrow(ConflictError);
+
+    expectNoSession(ops);
+  });
+
+  it('rethrows an insert error that is neither a unique nor a check violation', async () => {
+    const boom = new Error('connection reset');
+    run([], failingInsert(boom, [[], []]));
+    await expect(loginOrRegisterWithGoogle(TOKEN)).rejects.toBe(boom);
+  });
+
+  it('401s a non-ASCII Google email with no insert', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({
+      getPayload: () => claims({ email: 'jürgen@example.com' }),
+    });
+    const { ops } = run([[]]);
+
+    const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(UnauthorizedError);
+    expect((err as UnauthorizedError).message).toBe(
+      "This Google account's email address can't be used here",
+    );
+    expect(insertsInto(ops, users)).toHaveLength(0);
+    expect(loggedValues()).not.toContain('rgen');
+  });
+
+  it('maps a check violation (23514) on insert to a 401 plus an error log, never a 500', async () => {
+    const check = Object.assign(new Error('check failed'), { code: '23514' });
+    const { ops } = run([], failingInsert(check, [[], []]));
+
+    const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(UnauthorizedError);
+    expect(logger.error).toHaveBeenCalledWith(
+      { event: 'google_sign_in', outcome: 'rejected_email_check' },
+      expect.any(String),
+    );
+    expectNoSession(ops);
+  });
+
+  it('constructs the OAuth2Client once across two calls', async () => {
+    vi.resetModules();
+    googleMock.constructed.mockClear();
+    const freshConfig = (await import('../../../../src/config/index')).config;
+    (freshConfig.google as { clientId?: string }).clientId = CLIENT_ID;
+    const fresh = await import('../../../../src/modules/auth/auth.service');
+    const freshDb = (await import('../../../../src/db/client')).db;
+    installFakeDb(freshDb as never, [[row({ googleId: SUB })], [], [row({ googleId: SUB })], []]);
+
+    await fresh.loginOrRegisterWithGoogle(TOKEN);
+    await fresh.loginOrRegisterWithGoogle(TOKEN);
+
+    expect(googleMock.constructed).toHaveBeenCalledTimes(1);
+    expect(googleMock.constructed).toHaveBeenCalledWith(CLIENT_ID);
+  });
+});
+
+describe('ServiceUnavailableError', () => {
+  it('maps to statusCode 503 and SERVICE_UNAVAILABLE', () => {
+    expect(new ServiceUnavailableError()).toMatchObject({
+      statusCode: 503,
+      code: 'SERVICE_UNAVAILABLE',
+    });
   });
 });
 
