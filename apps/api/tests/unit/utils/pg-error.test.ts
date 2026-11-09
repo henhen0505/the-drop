@@ -1,6 +1,12 @@
 import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { isForeignKeyViolation, isUniqueViolation, pgErrorCode } from '../../../src/utils/pg-error';
+import {
+  isCheckViolation,
+  isDeadlockDetected,
+  isForeignKeyViolation,
+  isUniqueViolation,
+  pgErrorCode,
+} from '../../../src/utils/pg-error';
 
 const withCode = (code: string): Error => Object.assign(new Error('pg'), { code });
 
@@ -26,6 +32,34 @@ describe('pgErrorCode', () => {
     expect(pgErrorCode(new DrizzleQueryError('q', [], new Error('boom')))).toBeUndefined();
   });
 
+  it('skips a code that is not SQLSTATE-shaped and finds the real one below it', () => {
+    const wrapper = Object.assign(new Error('app'), {
+      code: 'FORBIDDEN',
+      cause: withCode('40P01'),
+    });
+    expect(pgErrorCode(wrapper)).toBe('40P01');
+    const system = Object.assign(new Error('net'), {
+      code: 'ECONNRESET',
+      cause: withCode('23505'),
+    });
+    expect(pgErrorCode(system)).toBe('23505');
+  });
+
+  it('returns undefined when only non-SQLSTATE codes are present', () => {
+    expect(pgErrorCode(withCode('ECONNRESET'))).toBeUndefined();
+    expect(pgErrorCode(withCode('23505 '))).toBeUndefined();
+    expect(pgErrorCode(withCode('23p01'))).toBeUndefined();
+    expect(pgErrorCode(withCode(''))).toBeUndefined();
+  });
+
+  it('does not mistake 5-letter Node codes for SQLSTATEs', () => {
+    for (const code of ['EPIPE', 'EPERM', 'EBUSY']) {
+      const wrapper = Object.assign(new Error('sys'), { code, cause: withCode('23505') });
+      expect(pgErrorCode(wrapper)).toBe('23505');
+      expect(pgErrorCode(withCode(code))).toBeUndefined();
+    }
+  });
+
   it('terminates on a cyclic cause chain', () => {
     const a: { cause?: unknown } = {};
     a.cause = a;
@@ -39,5 +73,23 @@ describe('violation helpers', () => {
     expect(isUniqueViolation(withCode('23503'))).toBe(false);
     expect(isForeignKeyViolation(new DrizzleQueryError('q', [], withCode('23503')))).toBe(true);
     expect(isForeignKeyViolation(withCode('23505'))).toBe(false);
+  });
+});
+
+describe('isDeadlockDetected', () => {
+  it('matches 40P01, wrapped or bare, and nothing else', () => {
+    expect(isDeadlockDetected(withCode('40P01'))).toBe(true);
+    expect(isDeadlockDetected(new DrizzleQueryError('q', [], withCode('40P01')))).toBe(true);
+    expect(isDeadlockDetected(withCode('40001'))).toBe(false);
+    expect(isDeadlockDetected(new Error('deadlock'))).toBe(false);
+  });
+});
+
+describe('isCheckViolation', () => {
+  it('matches 23514, wrapped or bare, and nothing else', () => {
+    expect(isCheckViolation(withCode('23514'))).toBe(true);
+    expect(isCheckViolation(new DrizzleQueryError('q', [], withCode('23514')))).toBe(true);
+    expect(isCheckViolation(withCode('23505'))).toBe(false);
+    expect(isCheckViolation(new Error('check'))).toBe(false);
   });
 });
