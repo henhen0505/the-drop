@@ -6,7 +6,7 @@ import { eventArtists, events } from '../../db/schema/events';
 import { notificationPreferences, notifications } from '../../db/schema/notifications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { userArtistFollows, userEventStates } from '../../db/schema/user-event-states';
-import { dedupKeys } from './notification-keys';
+import { dedupKeys, eventLocalDate } from './notification-keys';
 
 // Every interval below is a hardcoded literal (e.g. interval '20 minutes'), never a ${} interpolation:
 // a ${} placed inside a quoted SQL string literal becomes a bind placeholder INSIDE the quotes, which
@@ -119,6 +119,7 @@ export async function scanEventTomorrow(): Promise<number> {
       eventId: events.id,
       title: events.title,
       startsAt: events.startsAt,
+      timezone: events.timezone,
     })
     .from(userEventStates)
     .innerJoin(events, eq(events.id, userEventStates.eventId))
@@ -134,10 +135,18 @@ export async function scanEventTomorrow(): Promise<number> {
   const candidates: Candidate[] = rows
     .filter((row) => preferenceFor(prefs, row.userId).eventTomorrow)
     .map((row) => {
-      const eventDate = row.startsAt.toISOString().slice(0, 10);
+      // The event-local date, not the UTC one: a 10pm Eastern show starts the next day in UTC.
+      // Known and accepted (PT): if an admin changes an event's timezone within 25h of its start and
+      // the local date flips, the key changes and a second EVENT_TOMORROW goes out. Rare: zones are
+      // set at creation and only an admin fix changes them.
+      const eventDate = eventLocalDate(row.startsAt, row.timezone);
       return {
         userId: row.userId,
-        ...dedupKeys.EVENT_TOMORROW({ eventId: row.eventId, eventDate }),
+        ...dedupKeys.EVENT_TOMORROW({
+          eventId: row.eventId,
+          startsAt: row.startsAt,
+          timezone: row.timezone,
+        }),
         title: `${row.title} is tomorrow`,
         body: null,
         data: { eventId: row.eventId, eventDate },

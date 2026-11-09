@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { NOTIFICATION_TYPES } from '@the-drop/types';
-import { dedupKeys } from '../../../../src/modules/notifications/notification-keys';
+import { dedupKeys, eventLocalDate } from '../../../../src/modules/notifications/notification-keys';
 
 describe('dedupKeys', () => {
-  it('builds EVENT_TOMORROW from event id and date', () => {
-    expect(dedupKeys.EVENT_TOMORROW({ eventId: 'e1', eventDate: '2026-10-02' })).toEqual({
-      type: 'EVENT_TOMORROW',
-      dedupKey: 'EVENT_TOMORROW:e1:2026-10-02',
-    });
+  it('builds EVENT_TOMORROW from the event-local date', () => {
+    expect(
+      dedupKeys.EVENT_TOMORROW({
+        eventId: 'e1',
+        startsAt: new Date('2026-10-03T01:00:00Z'),
+        timezone: 'America/New_York',
+      }),
+    ).toEqual({ type: 'EVENT_TOMORROW', dedupKey: 'EVENT_TOMORROW:e1:2026-10-02' });
   });
   it('builds EVENT_CANCELLED', () => {
     expect(dedupKeys.EVENT_CANCELLED({ eventId: 'e1' })).toEqual({
@@ -41,5 +44,37 @@ describe('dedupKeys', () => {
   });
   it('has exactly one builder per notification type', () => {
     expect(Object.keys(dedupKeys).sort()).toEqual([...NOTIFICATION_TYPES].sort());
+  });
+});
+
+describe('eventLocalDate', () => {
+  const instant = new Date('2026-11-07T03:00:00Z');
+
+  it('gives the local calendar date in each zone', () => {
+    expect(eventLocalDate(instant, 'America/Los_Angeles')).toBe('2026-11-06');
+    expect(eventLocalDate(instant, 'America/New_York')).toBe('2026-11-06');
+    expect(eventLocalDate(instant, 'UTC')).toBe('2026-11-07');
+    expect(eventLocalDate(instant, 'Asia/Tokyo')).toBe('2026-11-07');
+  });
+
+  it('follows DST: the offset flips on the transition day', () => {
+    // US spring forward 2026-03-08 (07:00Z): 04:30Z is 23:30 EST the day before, 07:30Z is 03:30 EDT.
+    expect(eventLocalDate(new Date('2026-03-08T04:30:00Z'), 'America/New_York')).toBe('2026-03-07');
+    expect(eventLocalDate(new Date('2026-03-08T07:30:00Z'), 'America/New_York')).toBe('2026-03-08');
+    // US fall back 2026-11-01 (06:00Z): 04:30Z is 00:30 EDT; 05:30Z is 01:30 EDT; 06:30Z is 01:30 EST.
+    expect(eventLocalDate(new Date('2026-11-01T04:30:00Z'), 'America/New_York')).toBe('2026-11-01');
+    expect(eventLocalDate(new Date('2026-11-01T06:30:00Z'), 'America/New_York')).toBe('2026-11-01');
+    // 03:59Z on fall-back day is still Oct 31 at 23:59 EDT; 04:00Z is Nov 1 00:00 EDT.
+    expect(eventLocalDate(new Date('2026-11-01T03:59:00Z'), 'America/New_York')).toBe('2026-10-31');
+    expect(eventLocalDate(new Date('2026-11-01T04:00:00Z'), 'America/New_York')).toBe('2026-11-01');
+  });
+
+  it('falls back to the UTC date for an invalid or empty zone, without throwing', () => {
+    expect(eventLocalDate(instant, 'Not/AZone')).toBe('2026-11-07');
+    expect(eventLocalDate(instant, '')).toBe('2026-11-07');
+    // Offset strings: Intl would read +05:00 as UTC+5 where Postgres reads UTC-5, so they take the UTC fallback.
+    expect(eventLocalDate(new Date('2026-11-07T22:00:00Z'), '+05:00')).toBe('2026-11-07');
+    expect(eventLocalDate(new Date('2026-11-07T22:00:00Z'), 'UTC+5')).toBe('2026-11-07');
+    expect(eventLocalDate(instant, undefined as unknown as string)).toBe('2026-11-07');
   });
 });

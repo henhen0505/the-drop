@@ -64,6 +64,13 @@
       "when": 1793950761951,
       "tag": "0008_bored_cloak",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794202191727,
+      "tag": "0009_event_tomorrow_local_date",
+      "breakpoints": true
     }
   ]
 }

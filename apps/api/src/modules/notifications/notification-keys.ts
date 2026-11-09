@@ -1,17 +1,54 @@
 import type { NotificationType } from '@the-drop/types';
+import { logger } from '../../utils/logger';
+import { isValidTimeZone } from '../../utils/timezone';
 
 interface Keyed<T extends NotificationType> {
   type: T;
   dedupKey: string;
 }
 
+/**
+ * The calendar date (YYYY-MM-DD) of an instant in the given IANA zone. DST is handled by Intl, and the
+ * migration that re-keyed EVENT_TOMORROW uses to_char(starts_at AT TIME ZONE timezone, 'YYYY-MM-DD'),
+ * which gives the same date for IANA zone names, given the same tzdata version on both sides (the
+ * migration skips any other value, which keeps its UTC-date key, matching the fallback here).
+ * Anything that is not an IANA name, including offset strings, falls back to the UTC date with a
+ * warning so one bad row cannot stop the scan (every write path validates zones, so this should not
+ * happen).
+ */
+export function eventLocalDate(startsAt: Date, timeZone: string): string {
+  try {
+    // Intl would accept offset strings (read as UTC+5 where Postgres reads UTC-5) and an undefined zone
+    // (the host's zone); only IANA names go through, everything else takes the UTC fallback.
+    if (!isValidTimeZone(timeZone)) throw new RangeError('not an IANA time zone');
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(startsAt);
+    const part = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+    return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
+  } catch {
+    logger.warn({ timeZone }, 'eventLocalDate: unknown time zone, using the UTC date');
+    return startsAt.toISOString().slice(0, 10);
+  }
+}
+
 // Each builder returns the type together with its key so a caller cannot attach one type's key to
-// another. The formats are mirrored by the backfill in migration 0006; change both or neither.
+// another. The formats are mirrored by the backfills in migration 0006 and, for the EVENT_TOMORROW
+// date (the event-local date, eventLocalDate above), migration 0009_event_tomorrow_local_date;
+// change both or neither.
 // satisfies Record<NotificationType, ...> makes a new notification type fail typecheck until it has a builder.
 export const dedupKeys = {
-  EVENT_TOMORROW: (p: { eventId: string; eventDate: string }): Keyed<'EVENT_TOMORROW'> => ({
+  // Takes the instant and zone, not a date, so a caller cannot pass a UTC date by mistake.
+  EVENT_TOMORROW: (p: {
+    eventId: string;
+    startsAt: Date;
+    timezone: string;
+  }): Keyed<'EVENT_TOMORROW'> => ({
     type: 'EVENT_TOMORROW',
-    dedupKey: `EVENT_TOMORROW:${p.eventId}:${p.eventDate}`,
+    dedupKey: `EVENT_TOMORROW:${p.eventId}:${eventLocalDate(p.startsAt, p.timezone)}`,
   }),
   EVENT_CANCELLED: (p: { eventId: string }): Keyed<'EVENT_CANCELLED'> => ({
     type: 'EVENT_CANCELLED',

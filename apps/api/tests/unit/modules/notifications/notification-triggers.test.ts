@@ -18,6 +18,7 @@ import {
 import {
   insertsInto,
   installFakeDb,
+  selectedKeys,
   stepArg,
   tableOf,
   whereOf,
@@ -80,6 +81,7 @@ describe('scanEventTomorrow', () => {
           eventId: 'ev1',
           title: 'Knock2 Live',
           startsAt: new Date('2026-10-09T20:00:00Z'),
+          timezone: 'America/New_York',
         },
       ],
     });
@@ -105,6 +107,7 @@ describe('scanEventTomorrow', () => {
           eventId: 'ev1',
           title: 'Knock2 Live',
           startsAt: new Date('2026-10-09T20:00:00Z'),
+          timezone: 'America/New_York',
         },
       ],
     });
@@ -126,6 +129,7 @@ describe('scanEventTomorrow', () => {
           eventId: 'ev1',
           title: 'Knock2 Live',
           startsAt: new Date('2026-10-09T20:00:00Z'),
+          timezone: 'America/New_York',
         },
       ],
       prefsRows: [
@@ -154,6 +158,7 @@ describe('scanEventTomorrow', () => {
           eventId: 'ev1',
           title: 'Knock2 Live',
           startsAt: new Date('2026-10-09T20:00:00Z'),
+          timezone: 'America/New_York',
         },
       ],
       conflictingKeys: ['EVENT_TOMORROW:ev1:2026-10-09'],
@@ -175,6 +180,7 @@ describe('scanEventTomorrow', () => {
           eventId: 'ev1',
           title: 'Knock2 Live',
           startsAt: new Date('2026-10-20T20:00:00Z'),
+          timezone: 'America/New_York',
         },
       ],
       conflictingKeys: ['EVENT_TOMORROW:ev1:2026-10-09'],
@@ -191,6 +197,88 @@ describe('scanEventTomorrow', () => {
         data: { eventId: 'ev1', eventDate: '2026-10-20' },
       }),
     ]);
+  });
+});
+
+describe('scanEventTomorrow -- event-local date', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('selects the event timezone', async () => {
+    useWorld({ mainRows: [] });
+    await scanEventTomorrow();
+    const select = ops.find((op) => op.root === 'select' && selectedKeys(op).includes('startsAt'));
+    expect(select).toBeDefined();
+    expect(selectedKeys(select!)).toContain('timezone');
+  });
+
+  it('keys and labels a 10pm Eastern show with its local date, not the UTC date', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'Late Show',
+          startsAt: new Date('2026-11-07T03:00:00Z'),
+          timezone: 'America/New_York',
+        },
+      ],
+    });
+
+    await scanEventTomorrow();
+
+    expect(insertedValues()).toEqual([
+      expect.objectContaining({
+        dedupKey: 'EVENT_TOMORROW:ev1:2026-11-06',
+        data: { eventId: 'ev1', eventDate: '2026-11-06' },
+      }),
+    ]);
+  });
+
+  it('uses each row its own zone', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'A',
+          startsAt: new Date('2026-11-07T03:00:00Z'),
+          timezone: 'America/Los_Angeles',
+        },
+        {
+          userId: 'u1',
+          eventId: 'ev2',
+          title: 'B',
+          startsAt: new Date('2026-11-07T03:00:00Z'),
+          timezone: 'UTC',
+        },
+      ],
+    });
+
+    await scanEventTomorrow();
+
+    expect(insertedValues().map((v) => v.dedupKey)).toEqual([
+      'EVENT_TOMORROW:ev1:2026-11-06',
+      'EVENT_TOMORROW:ev2:2026-11-07',
+    ]);
+  });
+
+  it('falls back to the UTC date for a bad zone instead of failing the scan', async () => {
+    useWorld({
+      mainRows: [
+        {
+          userId: 'u1',
+          eventId: 'ev1',
+          title: 'A',
+          startsAt: new Date('2026-11-07T03:00:00Z'),
+          timezone: 'Not/AZone',
+        },
+      ],
+    });
+
+    await expect(scanEventTomorrow()).resolves.toBe(1);
+    expect(insertedValues()[0]).toMatchObject({ dedupKey: 'EVENT_TOMORROW:ev1:2026-11-07' });
   });
 });
 
