@@ -11,7 +11,12 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import type { ConfidenceLevel, EventStatus, SourceType } from '@the-drop/types';
+import type {
+  ConfidenceLevel,
+  EventStatus,
+  SourceType,
+  StaleConflictDetails,
+} from '@the-drop/types';
 import { db } from '../../db/client';
 import { artists } from '../../db/schema/artists';
 import { eventSources, incomingEvents } from '../../db/schema/event-sources';
@@ -21,7 +26,7 @@ import { communitySubmissions } from '../../db/schema/submissions';
 import { venues } from '../../db/schema/venues';
 import { generateEventSlug } from '../../dedup/merger';
 import type { DbTx } from '../../dedup/types';
-import { NotFoundError, ValidationError } from '../../utils/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
 import {
   fetchArtistsForEvents,
@@ -45,6 +50,7 @@ export const PROVENANCE_TRACKED_FIELDS: ReadonlySet<string> = new Set([
   'startsAt',
   'endsAt',
   'venueId',
+  'timezone',
 ]);
 
 const SCALAR_UPDATE_FIELDS = [
@@ -291,20 +297,26 @@ export async function getAdminEvent(eventId: string): Promise<AdminEventDetail> 
   };
 }
 
-/** Rejects a request that references a venue, artist or genre that doesn't exist, naming the missing IDs. */
+/**
+ * Rejects a request that references a venue, artist or genre that doesn't exist, naming the missing IDs.
+ * Returns the referenced venue's timezone (null when the venue has none, undefined when no venue was given),
+ * so callers can derive an event's timezone from it.
+ */
 async function assertReferencesExist(
   tx: DbTx,
   refs: { venueId?: string | null; artistIds?: string[]; genreIds?: string[] },
-): Promise<void> {
+): Promise<string | null | undefined> {
+  let venueTimezone: string | null | undefined;
   if (refs.venueId) {
     const [venue] = await tx
-      .select({ id: venues.id })
+      .select({ id: venues.id, timezone: venues.timezone })
       .from(venues)
       .where(eq(venues.id, refs.venueId))
       .limit(1);
     if (!venue) {
       throw new ValidationError('Venue not found', { field: 'venueId' });
     }
+    venueTimezone = venue.timezone ?? null;
   }
   if (refs.artistIds && refs.artistIds.length > 0) {
     const found = await tx
@@ -328,6 +340,7 @@ async function assertReferencesExist(
       throw new ValidationError('Unknown genre IDs', { field: 'genreIds', missing });
     }
   }
+  return venueTimezone;
 }
 
 /** The first artist listed is the headliner; list order is the billing order. */
@@ -358,13 +371,18 @@ export async function createAdminEvent(
   input: CreateAdminEventInput,
 ): Promise<AdminEventDetail> {
   const eventId = await db.transaction(async (tx) => {
-    await assertReferencesExist(tx, {
+    const venueTimezone = await assertReferencesExist(tx, {
       venueId: input.venueId,
       artistIds: input.artistIds,
       genreIds: input.genreIds,
     });
 
     const provenance: Record<string, string> = { title: 'ADMIN', startsAt: 'ADMIN' };
+    // An explicit timezone is admin-owned. Otherwise copy the venue's current one, unstamped; with neither,
+    // the column default applies. Unstamped does not mean it keeps following the venue: admin-created
+    // events are ADMIN-sourced and the sync cascade skips them, so only a later admin edit changes it.
+    const eventTimezone = input.timezone ?? venueTimezone ?? undefined;
+    if (input.timezone) provenance.timezone = 'ADMIN';
     if (input.endsAt) provenance.endsAt = 'ADMIN';
     if (input.description) provenance.description = 'ADMIN';
     if (input.imageUrl) provenance.imageUrl = 'ADMIN';
@@ -380,7 +398,7 @@ export async function createAdminEvent(
         imageUrl: input.imageUrl ?? null,
         startsAt: input.startsAt,
         endsAt: input.endsAt ?? null,
-        ...(input.timezone ? { timezone: input.timezone } : {}),
+        ...(eventTimezone ? { timezone: eventTimezone } : {}),
         venueId: input.venueId ?? null,
         status: input.status,
         ageRestriction: input.ageRestriction ?? null,
@@ -429,12 +447,26 @@ export async function updateAdminEvent(
   input: UpdateAdminEventInput,
 ): Promise<AdminEventDetail> {
   await db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(events).where(eq(events.id, eventId)).limit(1);
+    // The lock makes the STALE check and the write one step: a sync can't commit between them.
+    const [existing] = await tx
+      .select()
+      .from(events)
+      .where(eq(events.id, eventId))
+      .limit(1)
+      .for('no key update');
     if (!existing) {
       throw new NotFoundError('Event not found');
     }
+    // Instants, not strings: the client's ISO text may differ in offset or fraction digits.
+    if (existing.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()) {
+      const details: StaleConflictDetails = {
+        reason: 'STALE',
+        updatedAt: existing.updatedAt.toISOString(),
+      };
+      throw new ConflictError('Event was changed since it was loaded', details);
+    }
 
-    await assertReferencesExist(tx, {
+    const venueTimezone = await assertReferencesExist(tx, {
       venueId: input.venueId,
       artistIds: input.artistIds,
       genreIds: input.genreIds,
@@ -451,12 +483,22 @@ export async function updateAdminEvent(
     const provenance = { ...((existing.fieldProvenance ?? {}) as Record<string, string>) };
     const current = existing as Record<string, unknown>;
 
+    // No timezone sent, a new venue, and a timezone nobody has claimed: follow the new venue (unstamped).
+    // A venue with no timezone, or detaching the venue, leaves the timezone as it is.
+    const venueChanged = input.venueId !== undefined && input.venueId !== existing.venueId;
+    const derivedTimezone =
+      input.timezone === undefined && venueChanged && provenance.timezone === undefined
+        ? venueTimezone
+        : undefined;
+
     for (const field of SCALAR_UPDATE_FIELDS) {
-      const next = input[field];
+      const next =
+        field === 'timezone' ? (input.timezone ?? derivedTimezone ?? undefined) : input[field];
       if (next === undefined || comparable(next) === comparable(current[field])) continue;
       columns[field] = next;
       changes[field] = { from: serializable(current[field]), to: serializable(next) };
-      if (PROVENANCE_TRACKED_FIELDS.has(field)) provenance[field] = 'ADMIN';
+      const derived = field === 'timezone' && input.timezone === undefined;
+      if (PROVENANCE_TRACKED_FIELDS.has(field) && !derived) provenance[field] = 'ADMIN';
     }
 
     let artistsChanged = false;

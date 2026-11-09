@@ -469,7 +469,18 @@ export interface CreateAdminEventInput {
   status?: 'DRAFT' | 'PUBLISHED';
 }
 
+/** `details.reason` on a 409 CONFLICT. STALE: the row changed since the client loaded it. */
+export type ConflictReason = 'STALE';
+
+/** `error.details` of a 409 STALE response; `updatedAt` is the row's current value. */
+export interface StaleConflictDetails {
+  reason: Extract<ConflictReason, 'STALE'>;
+  updatedAt: string;
+}
+
 export interface UpdateAdminEventInput {
+  /** The `updatedAt` of the snapshot the edit was made against; a mismatch is a 409 STALE. */
+  expectedUpdatedAt: string;
   title?: string;
   startsAt?: string;
   endsAt?: string | null;

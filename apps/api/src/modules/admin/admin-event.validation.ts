@@ -78,6 +78,9 @@ export const updateAdminEventSchema = {
   }),
   body: z
     .object({
+      // The updatedAt of the snapshot the admin edited. Parsed to a Date so the service compares instants,
+      // not strings (the offset and fractional-second formatting can differ).
+      expectedUpdatedAt: isoDateTime,
       title: text(200).optional(),
       startsAt: isoDateTime.optional(),
       endsAt: nullable(isoDateTime),
@@ -95,9 +98,11 @@ export const updateAdminEventSchema = {
       dressCode: nullable(text(2000)),
       status: z.enum(EVENT_STATUSES).optional(),
     })
-    .refine((body) => Object.values(body).some((value) => value !== undefined), {
-      message: 'Provide at least one field to update',
-    })
+    .refine(
+      ({ expectedUpdatedAt: _expectedUpdatedAt, ...fields }) =>
+        Object.values(fields).some((value) => value !== undefined),
+      { message: 'Provide at least one field to update' },
+    )
     .refine((body) => !(body.startsAt && body.endsAt && body.endsAt <= body.startsAt), {
       message: 'endsAt must be after startsAt',
       path: ['endsAt'],

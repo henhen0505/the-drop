@@ -127,14 +127,40 @@ describe('createAdminEventSchema', () => {
 });
 
 describe('updateAdminEventSchema', () => {
-  it('requires a UUID id and at least one field', () => {
+  const EXPECTED = '2026-09-01T00:00:00.000Z';
+
+  it('requires a UUID id and at least one field besides expectedUpdatedAt', () => {
     expect(updateAdminEventSchema.params.safeParse({ id: 'nope' }).success).toBe(false);
     expect(updateAdminEventSchema.body.safeParse({}).success).toBe(false);
-    expect(updateAdminEventSchema.body.safeParse({ title: 'New' }).success).toBe(true);
+    expect(updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED }).success).toBe(
+      false,
+    );
+    expect(
+      updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, title: 'New' }).success,
+    ).toBe(true);
+  });
+
+  it('requires expectedUpdatedAt, as an ISO datetime parsed to a Date', () => {
+    expect(updateAdminEventSchema.body.safeParse({ title: 'New' }).success).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ title: 'New', expectedUpdatedAt: null }).success,
+    ).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ title: 'New', expectedUpdatedAt: 'yesterday' })
+        .success,
+    ).toBe(false);
+
+    const parsed = updateAdminEventSchema.body.parse({
+      title: 'New',
+      expectedUpdatedAt: '2026-08-31T20:00:00-04:00',
+    });
+    expect(parsed.expectedUpdatedAt).toBeInstanceOf(Date);
+    expect(parsed.expectedUpdatedAt.getTime()).toBe(new Date(EXPECTED).getTime());
   });
 
   it('lets clearable fields be set to null', () => {
     const parsed = updateAdminEventSchema.body.parse({
+      expectedUpdatedAt: EXPECTED,
       endsAt: null,
       venueId: null,
       description: null,
@@ -152,27 +178,41 @@ describe('updateAdminEventSchema', () => {
   });
 
   it('does not let required fields be nulled', () => {
-    expect(updateAdminEventSchema.body.safeParse({ title: null }).success).toBe(false);
-    expect(updateAdminEventSchema.body.safeParse({ startsAt: null }).success).toBe(false);
-    expect(updateAdminEventSchema.body.safeParse({ status: null }).success).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, title: null }).success,
+    ).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, startsAt: null })
+        .success,
+    ).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, status: null }).success,
+    ).toBe(false);
   });
 
   it('accepts any real status, including CANCELLED and COMPLETED', () => {
     for (const status of ['DRAFT', 'PUBLISHED', 'CANCELLED', 'POSTPONED', 'COMPLETED']) {
-      expect(updateAdminEventSchema.body.safeParse({ status }).success).toBe(true);
+      expect(
+        updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, status }).success,
+      ).toBe(true);
     }
-    expect(updateAdminEventSchema.body.safeParse({ status: 'DELETED' }).success).toBe(false);
+    expect(
+      updateAdminEventSchema.body.safeParse({ expectedUpdatedAt: EXPECTED, status: 'DELETED' })
+        .success,
+    ).toBe(false);
   });
 
   it('rejects an end at or before the start when both are sent', () => {
     expect(
       updateAdminEventSchema.body.safeParse({
+        expectedUpdatedAt: EXPECTED,
         startsAt: '2026-10-17T22:00:00Z',
         endsAt: '2026-10-17T21:00:00Z',
       }).success,
     ).toBe(false);
     expect(
       updateAdminEventSchema.body.safeParse({
+        expectedUpdatedAt: EXPECTED,
         startsAt: '2026-10-17T22:00:00Z',
         endsAt: '2026-10-18T02:00:00Z',
       }).success,
@@ -180,11 +220,13 @@ describe('updateAdminEventSchema', () => {
   });
 
   it('accepts an artist list, including an empty one to clear the lineup', () => {
-    expect(updateAdminEventSchema.body.parse({ artistIds: [] }).artistIds).toEqual([]);
-    expect(updateAdminEventSchema.body.parse({ artistIds: [ID, ID, ID_2] }).artistIds).toEqual([
-      ID,
-      ID_2,
-    ]);
+    expect(
+      updateAdminEventSchema.body.parse({ expectedUpdatedAt: EXPECTED, artistIds: [] }).artistIds,
+    ).toEqual([]);
+    expect(
+      updateAdminEventSchema.body.parse({ expectedUpdatedAt: EXPECTED, artistIds: [ID, ID, ID_2] })
+        .artistIds,
+    ).toEqual([ID, ID_2]);
   });
 });
 

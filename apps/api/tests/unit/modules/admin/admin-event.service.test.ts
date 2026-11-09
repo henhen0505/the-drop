@@ -90,6 +90,7 @@ interface World {
   ingested?: boolean;
   submitted?: boolean;
   detailVenue?: Record<string, unknown>;
+  venueTimezone?: string | null;
 }
 
 /** Answers each query by the table it touches, so the tests don't depend on how many queries run in what order. */
@@ -123,7 +124,8 @@ function world(w: World): OpResolver {
         return w.event ? [{ id: EVENT_ID, title: w.event.title, status: w.event.status }] : [];
       return w.slugTaken ? [{ id: 'taken' }] : [];
     }
-    if (table === venues) return w.venueExists ? [{ id: VENUE_ID }] : [];
+    if (table === venues)
+      return w.venueExists ? [{ id: VENUE_ID, timezone: w.venueTimezone ?? null }] : [];
     if (table === artists) return (w.knownArtistIds ?? []).map((id) => ({ id }));
     if (table === genres) return (w.knownGenreIds ?? []).map((id) => ({ id }));
     if (table === eventArtists)
@@ -236,6 +238,41 @@ describe('createAdminEvent', () => {
     });
   });
 
+  it('stamps an explicit timezone ADMIN', async () => {
+    useWorld({ event: eventRow({ id: NEW_ID }) });
+
+    await createAdminEvent(ADMIN, createInput({ timezone: 'America/Chicago' }));
+
+    expect(valuesOf(writes('insert', events)[0])).toMatchObject({
+      timezone: 'America/Chicago',
+      fieldProvenance: { timezone: 'ADMIN' },
+    });
+  });
+
+  it('derives the timezone from the venue when omitted, unstamped', async () => {
+    useWorld({
+      event: eventRow({ id: NEW_ID }),
+      venueExists: true,
+      venueTimezone: 'America/Denver',
+    });
+
+    await createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID }));
+
+    const values = valuesOf(writes('insert', events)[0]);
+    expect(values).toMatchObject({ timezone: 'America/Denver' });
+    expect(values.fieldProvenance).not.toHaveProperty('timezone');
+  });
+
+  it('uses the column default, unstamped, when the venue has no timezone', async () => {
+    useWorld({ event: eventRow({ id: NEW_ID }), venueExists: true, venueTimezone: null });
+
+    await createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID }));
+
+    const values = valuesOf(writes('insert', events)[0]);
+    expect(values).not.toHaveProperty('timezone');
+    expect(values.fieldProvenance).not.toHaveProperty('timezone');
+  });
+
   it('adds the lineup in billing order with the first artist as headliner, and sets the artist count', async () => {
     useWorld({ event: eventRow({ id: NEW_ID }), knownArtistIds: [A1, A2] });
 
@@ -314,14 +351,139 @@ describe('updateAdminEvent', () => {
     vi.clearAllMocks();
   });
 
-  function update(input: UpdateAdminEventInput): Promise<unknown> {
-    return updateAdminEvent(ADMIN, EVENT_ID, input);
+  const LOADED_AT = new Date('2026-09-01T00:00:00Z');
+
+  function update(
+    input: Omit<UpdateAdminEventInput, 'expectedUpdatedAt'> & { expectedUpdatedAt?: Date },
+  ): Promise<unknown> {
+    return updateAdminEvent(ADMIN, EVENT_ID, { expectedUpdatedAt: LOADED_AT, ...input });
   }
 
   it('404s for an unknown event', async () => {
     useWorld({ event: null });
 
     await expect(update({ title: 'New' })).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('reads the row FOR NO KEY UPDATE, before anything else', async () => {
+    useWorld({ event: eventRow() });
+
+    await update({ title: 'New' });
+
+    const read = ops.find((op) => tableOf(op) === events);
+    expect(read?.steps.find((s) => s.name === 'for')?.args).toEqual(['no key update']);
+    expect(ops.indexOf(read!)).toBe(0);
+  });
+
+  it('409s STALE when the row changed since it was loaded: no write, no audit entry', async () => {
+    useWorld({ event: eventRow({ updatedAt: new Date('2026-09-02T00:00:00.123Z') }) });
+
+    await expect(update({ title: 'New' })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'STALE', updatedAt: '2026-09-02T00:00:00.123Z' },
+    });
+    expect(writes('update', events)).toHaveLength(0);
+    expect(writes('insert', adminAuditLog)).toHaveLength(0);
+    expect(writes('delete', eventArtists)).toHaveLength(0);
+  });
+
+  it('compares instants: a distinct Date object with the same time is not stale', async () => {
+    useWorld({ event: eventRow() });
+
+    await update({ title: 'New', expectedUpdatedAt: new Date(LOADED_AT.getTime()) });
+
+    expect(writes('update', events)).toHaveLength(1);
+  });
+
+  it('is stale by a single millisecond', async () => {
+    useWorld({ event: eventRow() });
+
+    await expect(
+      update({ title: 'New', expectedUpdatedAt: new Date(LOADED_AT.getTime() - 1) }),
+    ).rejects.toMatchObject({ details: { reason: 'STALE' } });
+  });
+
+  it('checks staleness before validating references', async () => {
+    useWorld({ event: eventRow({ updatedAt: new Date('2026-09-02T00:00:00Z') }) });
+
+    await expect(update({ venueId: VENUE_ID })).rejects.toMatchObject({
+      details: { reason: 'STALE' },
+    });
+    expect(ops.some((op) => tableOf(op) === venues)).toBe(false);
+  });
+
+  it('stamps an admin timezone change ADMIN', async () => {
+    useWorld({ event: eventRow() });
+
+    await update({ timezone: 'America/Chicago' });
+
+    const set = setOf(writes('update', events)[0]);
+    expect(set).toMatchObject({
+      timezone: 'America/Chicago',
+      fieldProvenance: { timezone: 'ADMIN' },
+    });
+    expect(auditValues()).toMatchObject({
+      details: {
+        changes: { timezone: { from: 'America/New_York', to: 'America/Chicago' } },
+      },
+    });
+  });
+
+  it('takes the new venue timezone, unstamped, when the venue changes and the timezone is unclaimed', async () => {
+    useWorld({ event: eventRow(), venueExists: true, venueTimezone: 'America/Denver' });
+
+    await update({ venueId: VENUE_ID });
+
+    const set = setOf(writes('update', events)[0]);
+    expect(set).toMatchObject({ venueId: VENUE_ID, timezone: 'America/Denver' });
+    expect(set.fieldProvenance).toEqual({
+      title: 'TICKETMASTER',
+      startsAt: 'TICKETMASTER',
+      venueId: 'ADMIN',
+    });
+  });
+
+  it('keeps an admin-owned or sync-claimed timezone when the venue changes', async () => {
+    for (const owner of ['ADMIN', 'TICKETMASTER']) {
+      useWorld({
+        event: eventRow({ fieldProvenance: { timezone: owner } }),
+        venueExists: true,
+        venueTimezone: 'America/Denver',
+      });
+
+      await update({ venueId: VENUE_ID });
+
+      expect(setOf(writes('update', events)[0])).not.toHaveProperty('timezone');
+    }
+  });
+
+  it('leaves the timezone alone when the new venue has none, or the venue is detached or unchanged', async () => {
+    useWorld({ event: eventRow(), venueExists: true, venueTimezone: null });
+    await update({ venueId: VENUE_ID });
+    expect(setOf(writes('update', events)[0])).not.toHaveProperty('timezone');
+
+    useWorld({ event: eventRow({ venueId: VENUE_ID }) });
+    await update({ venueId: null });
+    expect(setOf(writes('update', events)[0])).not.toHaveProperty('timezone');
+
+    useWorld({
+      event: eventRow({ venueId: VENUE_ID }),
+      venueExists: true,
+      venueTimezone: 'America/Denver',
+    });
+    await update({ venueId: VENUE_ID, title: 'Renamed' });
+    expect(setOf(writes('update', events)[0])).not.toHaveProperty('timezone');
+  });
+
+  it('an explicit timezone wins over the venue-derived one and is stamped', async () => {
+    useWorld({ event: eventRow(), venueExists: true, venueTimezone: 'America/Denver' });
+
+    await update({ venueId: VENUE_ID, timezone: 'America/Los_Angeles' });
+
+    const set = setOf(writes('update', events)[0]);
+    expect(set).toMatchObject({ timezone: 'America/Los_Angeles' });
+    expect(set.fieldProvenance).toMatchObject({ timezone: 'ADMIN' });
   });
 
   it('does nothing, and logs nothing, when the request changes nothing', async () => {

@@ -15,11 +15,13 @@ export interface VenuePickerValue {
 interface VenuePickerProps {
   value: VenuePickerValue;
   onChange: (value: VenuePickerValue) => void;
+  /** Show the "Enter manually" mode. Defaults to true; the admin event form turns it off. */
+  allowManual?: boolean;
 }
 
 const DEBOUNCE_MS = 300;
 
-export function VenuePicker({ value, onChange }: VenuePickerProps) {
+export function VenuePicker({ value, onChange, allowManual = true }: VenuePickerProps) {
   const [query, setQuery] = useState(value.venueId ? value.venueNameRaw : '');
   const debouncedQuery = useDebounce(query, DEBOUNCE_MS);
   const { data: results, isLoading } = useVenueSearch(debouncedQuery.trim());
@@ -36,22 +38,24 @@ export function VenuePicker({ value, onChange }: VenuePickerProps) {
 
   return (
     <div className={styles.wrapper}>
-      <div className={styles.modeToggle}>
-        <button
-          type="button"
-          className={`${styles.modeButton} ${value.mode === 'search' ? styles.activeMode : ''}`}
-          onClick={() => switchMode('search')}
-        >
-          Search existing venue
-        </button>
-        <button
-          type="button"
-          className={`${styles.modeButton} ${value.mode === 'manual' ? styles.activeMode : ''}`}
-          onClick={() => switchMode('manual')}
-        >
-          Enter manually
-        </button>
-      </div>
+      {allowManual && (
+        <div className={styles.modeToggle}>
+          <button
+            type="button"
+            className={`${styles.modeButton} ${value.mode === 'search' ? styles.activeMode : ''}`}
+            onClick={() => switchMode('search')}
+          >
+            Search existing venue
+          </button>
+          <button
+            type="button"
+            className={`${styles.modeButton} ${value.mode === 'manual' ? styles.activeMode : ''}`}
+            onClick={() => switchMode('manual')}
+          >
+            Enter manually
+          </button>
+        </div>
+      )}
 
       {value.mode === 'search' ? (
         <div className={styles.searchField}>
@@ -71,7 +75,9 @@ export function VenuePicker({ value, onChange }: VenuePickerProps) {
             <div className={styles.results}>
               {isLoading && <p className={styles.status}>Searching...</p>}
               {!isLoading && results?.length === 0 && (
-                <p className={styles.status}>No venues found. Try entering manually.</p>
+                <p className={styles.status}>
+                  {allowManual ? 'No venues found. Try entering manually.' : 'No venues found.'}
+                </p>
               )}
               {results?.map((venue) => (
                 <button

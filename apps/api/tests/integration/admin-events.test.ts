@@ -120,7 +120,7 @@ import * as currentRole from '../../src/modules/users/current-role';
 import * as authService from '../../src/modules/auth/auth.service';
 import * as adminEventService from '../../src/modules/admin/admin-event.service';
 import * as eventMergeService from '../../src/modules/admin/event-merge.service';
-import { NotFoundError, ValidationError } from '../../src/utils/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../src/utils/errors';
 
 const app = createApp();
 const AUTH_HEADER = 'Bearer valid-token';
@@ -323,12 +323,20 @@ describe('PATCH /api/v1/admin/events/:id', () => {
       .set('Authorization', AUTH_HEADER)
       .send(payload);
 
+  const EXPECTED = '2026-09-01T00:00:00.000Z';
+
   it('updates the event and returns the new detail', async () => {
-    const res = await patch({ title: 'New title', description: null, status: 'CANCELLED' });
+    const res = await patch({
+      expectedUpdatedAt: EXPECTED,
+      title: 'New title',
+      description: null,
+      status: 'CANCELLED',
+    });
 
     expect(res.status).toBe(200);
     expect(res.body.data.id).toBe(EVENT_ID);
     expect(adminEventService.updateAdminEvent).toHaveBeenCalledWith('admin-1', EVENT_ID, {
+      expectedUpdatedAt: new Date(EXPECTED),
       title: 'New title',
       description: null,
       status: 'CANCELLED',
@@ -338,9 +346,21 @@ describe('PATCH /api/v1/admin/events/:id', () => {
   it('400s on an empty body, a bad status, a null title, or a non-UUID id', async () => {
     const responses = await Promise.all([
       patch({}),
-      patch({ status: 'DELETED' }),
-      patch({ title: null }),
-      patch({ title: 'x' }, 'not-a-uuid'),
+      patch({ expectedUpdatedAt: EXPECTED }),
+      patch({ expectedUpdatedAt: EXPECTED, status: 'DELETED' }),
+      patch({ expectedUpdatedAt: EXPECTED, title: null }),
+      patch({ expectedUpdatedAt: EXPECTED, title: 'x' }, 'not-a-uuid'),
+    ]);
+
+    for (const res of responses) expect(res.status).toBe(400);
+    expect(adminEventService.updateAdminEvent).not.toHaveBeenCalled();
+  });
+
+  it('400s when expectedUpdatedAt is missing or malformed, without calling the service', async () => {
+    const responses = await Promise.all([
+      patch({ title: 'x' }),
+      patch({ title: 'x', expectedUpdatedAt: null }),
+      patch({ title: 'x', expectedUpdatedAt: 'last tuesday' }),
     ]);
 
     for (const res of responses) expect(res.status).toBe(400);
@@ -352,13 +372,30 @@ describe('PATCH /api/v1/admin/events/:id', () => {
       new NotFoundError('Event not found'),
     );
 
-    expect((await patch({ title: 'x' })).status).toBe(404);
+    expect((await patch({ expectedUpdatedAt: EXPECTED, title: 'x' })).status).toBe(404);
+  });
+
+  it('409s with details.reason STALE and the current updatedAt', async () => {
+    vi.mocked(adminEventService.updateAdminEvent).mockRejectedValueOnce(
+      new ConflictError('Event was changed since it was loaded', {
+        reason: 'STALE',
+        updatedAt: '2026-09-02T00:00:00.000Z',
+      }),
+    );
+
+    const res = await patch({ expectedUpdatedAt: EXPECTED, title: 'x' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'STALE', updatedAt: '2026-09-02T00:00:00.000Z' },
+    });
   });
 
   it('403s a non-admin', async () => {
     actingAs('USER');
 
-    expect((await patch({ title: 'x' })).status).toBe(403);
+    expect((await patch({ expectedUpdatedAt: EXPECTED, title: 'x' })).status).toBe(403);
   });
 });
 

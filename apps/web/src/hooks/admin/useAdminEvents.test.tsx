@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { apiClient } from '../../services/api';
-import { useAdminEvents, useDeleteEvent } from './useAdminEvents';
+import { useAdminEvents, useDeleteEvent, useUpdateEvent } from './useAdminEvents';
 
 describe('useAdminEvents', () => {
   let apiMock: MockAdapter;
@@ -82,5 +82,64 @@ describe('useDeleteEvent', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(apiMock.history.delete).toHaveLength(1);
     expect(queryClient.getQueryState(['admin-events', {}])?.isInvalidated).toBe(true);
+  });
+});
+
+describe('useUpdateEvent', () => {
+  let apiMock: MockAdapter;
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    apiMock = new MockAdapter(apiClient);
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    apiMock.restore();
+  });
+
+  function wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  }
+
+  it('PATCHes /admin/events/:id with expectedUpdatedAt and only the fields given, and invalidates caches', async () => {
+    apiMock.onPatch('/admin/events/e1').reply(200, { data: { id: 'e1' } });
+    queryClient.setQueryData(['admin-event', 'e1'], { id: 'e1' });
+
+    const { result } = renderHook(() => useUpdateEvent('e1'), { wrapper });
+
+    act(() => {
+      result.current.mutate({ expectedUpdatedAt: '2026-09-01T00:00:00.000Z', description: null });
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(JSON.parse(apiMock.history.patch[0]?.data as string)).toEqual({
+      expectedUpdatedAt: '2026-09-01T00:00:00.000Z',
+      description: null,
+    });
+    expect(queryClient.getQueryState(['admin-event', 'e1'])?.isInvalidated).toBe(true);
+  });
+
+  it('surfaces a 409 STALE as an ApiRequestError carrying the reason and status', async () => {
+    apiMock.onPatch('/admin/events/e1').reply(409, {
+      error: {
+        code: 'CONFLICT',
+        message: 'stale',
+        details: { reason: 'STALE', updatedAt: '2026-09-02T00:00:00.000Z' },
+      },
+    });
+
+    const { result } = renderHook(() => useUpdateEvent('e1'), { wrapper });
+
+    act(() => {
+      result.current.mutate({ expectedUpdatedAt: '2026-09-01T00:00:00.000Z', title: 'x' });
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toMatchObject({
+      status: 409,
+      code: 'CONFLICT',
+      details: { reason: 'STALE' },
+    });
   });
 });
