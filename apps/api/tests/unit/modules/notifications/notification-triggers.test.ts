@@ -5,14 +5,22 @@ vi.mock('../../../../src/db/client', () => ({
   db: { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn(), transaction: vi.fn() },
 }));
 
+vi.mock('../../../../src/config', () => ({
+  config: { submissions: { promoterAutoPublishAfter: 3 } },
+}));
+
+import { config } from '../../../../src/config';
 import { db } from '../../../../src/db/client';
 import { events } from '../../../../src/db/schema/events';
 import { notificationPreferences, notifications } from '../../../../src/db/schema/notifications';
+import { users } from '../../../../src/db/schema/users';
+import { dedupKeys } from '../../../../src/modules/notifications/notification-keys';
 import {
   scanArtistNewEvent,
   scanEventCancelled,
   scanEventRescheduled,
   scanEventTomorrow,
+  scanRoleChanges,
   scanSubmissionUpdates,
 } from '../../../../src/modules/notifications/notification-triggers';
 import {
@@ -695,5 +703,112 @@ describe('insertNotifications chunking', () => {
     expect(all.filter((v) => v.userId === 'u999')).toHaveLength(1);
     expect(new Set(all.map((v) => v.userId)).size).toBe(2499);
     expect(count).toBe(2499);
+  });
+});
+
+describe('scanRoleChanges', () => {
+  const changedAt = new Date('2026-11-07T03:04:05.678Z');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.submissions.promoterAutoPublishAfter = 3;
+  });
+
+  it('tells a new promoter how many approvals unlock auto-publish', async () => {
+    useWorld({ mainRows: [{ userId: 'u1', role: 'PROMOTER', roleChangedAt: changedAt }] });
+
+    const count = await scanRoleChanges();
+
+    expect(count).toBe(1);
+    expect(insertedValues()).toEqual([
+      {
+        userId: 'u1',
+        type: 'ROLE_CHANGED',
+        dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z',
+        title: "You're now a promoter on The Drop",
+        body: 'Once 3 of your submissions are approved, new ones publish automatically.',
+        data: { role: 'PROMOTER' },
+      },
+    ]);
+  });
+
+  it('uses the alternate sentence when the threshold is 0', async () => {
+    config.submissions.promoterAutoPublishAfter = 0;
+    useWorld({ mainRows: [{ userId: 'u1', role: 'PROMOTER', roleChangedAt: changedAt }] });
+
+    await scanRoleChanges();
+
+    expect(insertedValues()[0]).toMatchObject({
+      title: "You're now a promoter on The Drop",
+      body: 'Your submissions now publish automatically.',
+    });
+  });
+
+  it('uses the singular verb when the threshold is 1', async () => {
+    config.submissions.promoterAutoPublishAfter = 1;
+    useWorld({ mainRows: [{ userId: 'u1', role: 'PROMOTER', roleChangedAt: changedAt }] });
+
+    await scanRoleChanges();
+
+    expect(insertedValues()[0]?.body).toBe(
+      'Once 1 of your submissions is approved, new ones publish automatically.',
+    );
+  });
+
+  it('tells a demoted user their submissions will be reviewed', async () => {
+    useWorld({ mainRows: [{ userId: 'u1', role: 'USER', roleChangedAt: changedAt }] });
+
+    await scanRoleChanges();
+
+    expect(insertedValues()).toEqual([
+      expect.objectContaining({
+        type: 'ROLE_CHANGED',
+        title: 'Your promoter access was removed',
+        body: 'New submissions will be reviewed before they go live.',
+        data: { role: 'USER' },
+      }),
+    ]);
+  });
+
+  it('takes the key from the builder', async () => {
+    useWorld({ mainRows: [{ userId: 'u1', role: 'USER', roleChangedAt: changedAt }] });
+
+    await scanRoleChanges();
+
+    expect(insertedValues()[0]?.dedupKey).toBe(
+      dedupKeys.ROLE_CHANGED({ userId: 'u1', roleChangedAt: changedAt }).dedupKey,
+    );
+  });
+
+  it('queries USER and PROMOTER only, over a literal 24 hour window', async () => {
+    useWorld({ mainRows: [] });
+
+    await scanRoleChanges();
+
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === users);
+    const where = whereOf(select, dialect);
+    expect(where.sql).toContain("interval '24 hours'");
+    expect(where.sql).toContain('"users"."role_changed_at" >= now()');
+    expect(where.sql).toContain('"users"."role_changed_at" <= now()');
+    expect(where.params).toEqual(['USER', 'PROMOTER']);
+  });
+
+  it('does not read notification preferences', async () => {
+    useWorld({ mainRows: [{ userId: 'u1', role: 'USER', roleChangedAt: changedAt }] });
+
+    await scanRoleChanges();
+
+    expect(ops.some((op) => op.root === 'select' && tableOf(op) === notificationPreferences)).toBe(
+      false,
+    );
+  });
+
+  it('reports zero when the key already exists', async () => {
+    useWorld({
+      mainRows: [{ userId: 'u1', role: 'USER', roleChangedAt: changedAt }],
+      conflictingKeys: ['ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z'],
+    });
+
+    expect(await scanRoleChanges()).toBe(0);
   });
 });

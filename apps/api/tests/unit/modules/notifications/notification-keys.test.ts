@@ -42,6 +42,11 @@ describe('dedupKeys', () => {
       dedupKey: 'SUBMISSION_REJECTED:s1',
     });
   });
+  it('builds ROLE_CHANGED from the user and the millisecond ISO timestamp', () => {
+    expect(
+      dedupKeys.ROLE_CHANGED({ userId: 'u1', roleChangedAt: new Date('2026-11-07T03:04:05.678Z') }),
+    ).toEqual({ type: 'ROLE_CHANGED', dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z' });
+  });
   it('has exactly one builder per notification type', () => {
     expect(Object.keys(dedupKeys).sort()).toEqual([...NOTIFICATION_TYPES].sort());
   });

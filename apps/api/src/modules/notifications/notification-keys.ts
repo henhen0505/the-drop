@@ -70,4 +70,10 @@ export const dedupKeys = {
     type: 'SUBMISSION_REJECTED',
     dedupKey: `SUBMISSION_REJECTED:${p.submissionId}`,
   }),
+  // roleChangedAt.toISOString() is millisecond precision (node-postgres parses the microsecond
+  // timestamptz into a JS Date), so this key is defined here only and must not be rebuilt in SQL.
+  ROLE_CHANGED: (p: { userId: string; roleChangedAt: Date }): Keyed<'ROLE_CHANGED'> => ({
+    type: 'ROLE_CHANGED',
+    dedupKey: `ROLE_CHANGED:${p.userId}:${p.roleChangedAt.toISOString()}`,
+  }),
 } satisfies Record<NotificationType, (payload: never) => Keyed<NotificationType>>;

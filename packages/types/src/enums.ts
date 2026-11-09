@@ -60,6 +60,7 @@ export const NOTIFICATION_TYPES = [
   'ARTIST_NEW_EVENT',
   'SUBMISSION_APPROVED',
   'SUBMISSION_REJECTED',
+  'ROLE_CHANGED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

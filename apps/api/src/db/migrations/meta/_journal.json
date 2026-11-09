@@ -78,6 +78,13 @@
       "when": 1794212591675,
       "tag": "0010_roles_core",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794256779850,
+      "tag": "0011_role_changed_notification",
+      "breakpoints": true
     }
   ]
 }

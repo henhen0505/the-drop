@@ -12,6 +12,7 @@ vi.mock('../../../src/modules/notifications/notification-triggers', () => ({
   scanEventRescheduled: vi.fn(),
   scanArtistNewEvent: vi.fn(),
   scanSubmissionUpdates: vi.fn(),
+  scanRoleChanges: vi.fn(),
 }));
 
 import { db } from '../../../src/db/client';
@@ -175,12 +176,14 @@ describe('handleNotificationDispatch', () => {
     vi.clearAllMocks();
   });
 
-  it('runs all five trigger scans and does not throw', async () => {
+  it('runs all six trigger scans and logs each count', async () => {
     vi.mocked(triggers.scanEventTomorrow).mockResolvedValue(1);
     vi.mocked(triggers.scanEventCancelled).mockResolvedValue(2);
     vi.mocked(triggers.scanEventRescheduled).mockResolvedValue(0);
     vi.mocked(triggers.scanArtistNewEvent).mockResolvedValue(3);
     vi.mocked(triggers.scanSubmissionUpdates).mockResolvedValue(4);
+    vi.mocked(triggers.scanRoleChanges).mockResolvedValue(5);
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => logger);
 
     await handleNotificationDispatch(MESSAGE);
 
@@ -189,5 +192,18 @@ describe('handleNotificationDispatch', () => {
     expect(triggers.scanEventRescheduled).toHaveBeenCalledTimes(1);
     expect(triggers.scanArtistNewEvent).toHaveBeenCalledTimes(1);
     expect(triggers.scanSubmissionUpdates).toHaveBeenCalledTimes(1);
+    expect(triggers.scanRoleChanges).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(
+      {
+        eventTomorrow: 1,
+        eventCancelled: 2,
+        eventRescheduled: 0,
+        artistNewEvent: 3,
+        submissionUpdates: 4,
+        roleChanges: 5,
+      },
+      'Notification dispatch job complete',
+    );
+    info.mockRestore();
   });
 });

@@ -1,10 +1,12 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { NotificationType } from '@the-drop/types';
+import { config } from '../../config';
 import { db } from '../../db/client';
 import { artists } from '../../db/schema/artists';
 import { eventArtists, events } from '../../db/schema/events';
 import { notificationPreferences, notifications } from '../../db/schema/notifications';
 import { communitySubmissions } from '../../db/schema/submissions';
+import { users } from '../../db/schema/users';
 import { userArtistFollows, userEventStates } from '../../db/schema/user-event-states';
 import { dedupKeys, eventLocalDate } from './notification-keys';
 
@@ -289,6 +291,47 @@ export async function scanSubmissionUpdates(): Promise<number> {
         data,
       };
     });
+
+  return insertNotifications(candidates);
+}
+
+/**
+ * Role changes in the last 24 hours, for USER and PROMOTER only (ADMIN is set by SQL and never
+ * notified). Sent regardless of notification preferences. The wide window lets a dispatcher outage
+ * recover; the dedup key makes the overlap free. If a user's role changed twice inside the window,
+ * only the latest state is notified.
+ */
+export async function scanRoleChanges(): Promise<number> {
+  const rows = await db
+    .select({ userId: users.id, role: users.role, roleChangedAt: users.roleChangedAt })
+    .from(users)
+    .where(
+      and(
+        inArray(users.role, ['USER', 'PROMOTER']),
+        sql`${users.roleChangedAt} >= now() - interval '24 hours'`,
+        // Skips future-dated and 'infinity' values (hand-written SQL only); toISOString() throws on infinity.
+        sql`${users.roleChangedAt} <= now()`,
+      ),
+    );
+
+  const threshold = config.submissions.promoterAutoPublishAfter;
+  const candidates: Candidate[] = [];
+  for (const row of rows) {
+    // The query filters nulls out; this narrows the type.
+    if (!row.roleChangedAt) continue;
+    const promoted = row.role === 'PROMOTER';
+    candidates.push({
+      userId: row.userId,
+      ...dedupKeys.ROLE_CHANGED({ userId: row.userId, roleChangedAt: row.roleChangedAt }),
+      title: promoted ? "You're now a promoter on The Drop" : 'Your promoter access was removed',
+      body: promoted
+        ? threshold === 0
+          ? 'Your submissions now publish automatically.'
+          : `Once ${threshold} of your submissions ${threshold === 1 ? 'is' : 'are'} approved, new ones publish automatically.`
+        : 'New submissions will be reviewed before they go live.',
+      data: { role: row.role },
+    });
+  }
 
   return insertNotifications(candidates);
 }
