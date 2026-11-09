@@ -25,11 +25,15 @@ export async function handleArtistRefresh(_message: JobMessage): Promise<void> {
 
   let refreshed = 0;
   let failed = 0;
+  let lockedFieldsSkipped = 0;
+  let nullsPreserved = 0;
 
   for (const candidate of candidates) {
     if (!candidate.spotifyId) continue; // isNotNull above guarantees this; keeps TS honest
     try {
-      await ingestBySpotifyId(candidate.spotifyId);
+      const result = await ingestBySpotifyId(candidate.spotifyId);
+      lockedFieldsSkipped += result.skippedLocked?.length ?? 0;
+      nullsPreserved += result.nullsPreserved?.length ?? 0;
       refreshed++;
     } catch (err) {
       failed++;
@@ -40,5 +44,8 @@ export async function handleArtistRefresh(_message: JobMessage): Promise<void> {
     }
   }
 
-  logger.info({ refreshed, failed, total: candidates.length }, 'Artist refresh job complete');
+  logger.info(
+    { refreshed, failed, total: candidates.length, lockedFieldsSkipped, nullsPreserved },
+    'Artist refresh job complete',
+  );
 }

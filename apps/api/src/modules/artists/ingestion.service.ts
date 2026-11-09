@@ -14,11 +14,14 @@ import type { LastfmArtistResult } from '../../integrations/lastfm';
 import type { MusicBrainzArtistResult } from '../../integrations/musicbrainz';
 import { slugify, slugifyWithSuffix } from '../../utils/slug';
 import { NotImplementedError } from '../../utils/errors';
-import { matchGenres, linkArtistGenres } from './genre-linker';
+import { logger } from '../../utils/logger';
+import { matchGenres, linkArtistGenres, replaceArtistGenres } from './genre-linker';
+import { planArtistRefresh } from './artist-provenance';
+import type { ExistingArtistForRefresh } from './artist-provenance';
 
 type FieldProvenance = Record<string, SourceType>;
 
-interface MergedArtistData {
+export interface MergedArtistData {
   name: string;
   imageUrl: string | null;
   bio: string | null;
@@ -125,6 +128,80 @@ export interface IngestResult {
   isNew: boolean;
   sources: SourceType[];
   genresLinked: number;
+  /** Fields a refresh left alone because an admin owns them. Update path only. */
+  skippedLocked?: string[];
+  /** Fail-soft fields (Last.fm / MusicBrainz) kept because the source returned null. Update path only. */
+  nullsPreserved?: string[];
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Applies a refresh to an existing artist under a row lock. FOR NO KEY UPDATE serializes with an admin
+ * edit (same lock) but not with the FOR KEY SHARE that pipeline inserts into event_artists take, and it
+ * never takes the dedup advisory lock. Exported so the real-DB lane can drive it with fixed data.
+ */
+export async function refreshExistingArtist(
+  tx: Tx,
+  spotifyId: string,
+  merged: MergedArtistData,
+  genreIds: string[],
+  sources: SourceType[],
+): Promise<IngestResult> {
+  const [row] = await tx
+    .select()
+    .from(artists)
+    .where(eq(artists.spotifyId, spotifyId))
+    .limit(1)
+    .for('no key update');
+  if (!row) throw new Error(`Artist with spotifyId ${spotifyId} vanished before refresh`);
+
+  const existing: ExistingArtistForRefresh = {
+    name: row.name,
+    bio: row.bio,
+    imageUrl: row.imageUrl,
+    spotifyUrl: row.spotifyUrl,
+    musicbrainzId: row.musicbrainzId,
+    lastfmId: row.lastfmId,
+    primarySource: row.primarySource,
+    confidence: row.confidence,
+    fieldProvenance: (row.fieldProvenance ?? {}) as FieldProvenance,
+  };
+  // A refresh never writes spotify_id (the row was found by it, and naming it in SET would escalate
+  // the row lock). Warn if the API echoed a different id.
+  if (merged.spotifyId !== spotifyId) {
+    logger.warn(
+      { lookupSpotifyId: spotifyId, mergedSpotifyId: merged.spotifyId },
+      'Spotify refresh returned a different id than the lookup key; not writing it',
+    );
+  }
+  const plan = planArtistRefresh(existing, merged, genreIds, {
+    preserveOnNull: true,
+  });
+
+  const now = new Date();
+  await tx
+    .update(artists)
+    .set({
+      ...plan.columns,
+      fieldProvenance: plan.fieldProvenance,
+      lastVerifiedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(artists.id, row.id));
+
+  if (plan.replaceGenres) await replaceArtistGenres(tx, row.id, genreIds);
+
+  return {
+    artistId: row.id,
+    name: plan.columns.name ?? row.name,
+    slug: row.slug,
+    isNew: false,
+    sources,
+    genresLinked: plan.replaceGenres ? genreIds.length : 0,
+    skippedLocked: plan.skippedLocked,
+    nullsPreserved: plan.preservedNull,
+  };
 }
 
 export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult> {
@@ -133,7 +210,7 @@ export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult
   }
 
   const [existing] = await db
-    .select({ id: artists.id, name: artists.name, slug: artists.slug })
+    .select({ id: artists.id })
     .from(artists)
     .where(eq(artists.spotifyId, spotifyId))
     .limit(1);
@@ -155,34 +232,7 @@ export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult
   const genreIds = await matchGenres(merged.externalTags);
 
   if (existing) {
-    await db
-      .update(artists)
-      .set({
-        name: merged.name,
-        imageUrl: merged.imageUrl,
-        bio: merged.bio,
-        spotifyId: merged.spotifyId,
-        lastfmId: merged.lastfmId,
-        musicbrainzId: merged.musicbrainzId,
-        spotifyUrl: merged.spotifyUrl,
-        primarySource: merged.primarySource,
-        confidence: merged.confidence,
-        fieldProvenance: merged.fieldProvenance,
-        lastVerifiedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(artists.id, existing.id));
-
-    await linkArtistGenres(existing.id, genreIds);
-
-    return {
-      artistId: existing.id,
-      name: merged.name,
-      slug: existing.slug,
-      isNew: false,
-      sources,
-      genresLinked: genreIds.length,
-    };
+    return db.transaction((tx) => refreshExistingArtist(tx, spotifyId, merged, genreIds, sources));
   }
 
   const slug = await generateUniqueSlug(merged.name);

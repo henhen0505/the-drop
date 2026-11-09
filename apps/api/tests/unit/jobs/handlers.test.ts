@@ -20,6 +20,7 @@ import { events } from '../../../src/db/schema/events';
 import * as syncService from '../../../src/modules/admin/sync.service';
 import * as ingestionService from '../../../src/modules/artists/ingestion.service';
 import * as triggers from '../../../src/modules/notifications/notification-triggers';
+import { logger } from '../../../src/utils/logger';
 import { handleArtistRefresh } from '../../../src/jobs/handlers/artist-refresh';
 import { handleEventSyncTicketmaster } from '../../../src/jobs/handlers/event-sync-ticketmaster';
 import { handleNotificationDispatch } from '../../../src/jobs/handlers/notification-dispatch';
@@ -104,6 +105,42 @@ describe('handleArtistRefresh', () => {
     await expect(handleArtistRefresh(MESSAGE)).resolves.toBeUndefined();
 
     expect(ingestionService.ingestBySpotifyId).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('handleArtistRefresh summary counts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sums skippedLocked and nullsPreserved across artists into the summary log', async () => {
+    installFakeDb(db as never, [
+      [
+        { id: 'artist-1', spotifyId: 'sp-1' },
+        { id: 'artist-2', spotifyId: 'sp-2' },
+        { id: 'artist-3', spotifyId: 'sp-3' },
+      ],
+    ]);
+    const base = {
+      name: 'T',
+      slug: 't',
+      isNew: false,
+      sources: ['SPOTIFY' as const],
+      genresLinked: 0,
+    };
+    vi.mocked(ingestionService.ingestBySpotifyId)
+      .mockResolvedValueOnce({ ...base, artistId: 'artist-1', skippedLocked: ['name', 'bio'] })
+      .mockResolvedValueOnce({ ...base, artistId: 'artist-2', nullsPreserved: ['bio'] })
+      .mockResolvedValueOnce({ ...base, artistId: 'artist-3' });
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation((() => undefined) as never);
+
+    await handleArtistRefresh(MESSAGE);
+
+    expect(infoSpy).toHaveBeenCalledWith(
+      { refreshed: 3, failed: 0, total: 3, lockedFieldsSkipped: 2, nullsPreserved: 1 },
+      'Artist refresh job complete',
+    );
+    infoSpy.mockRestore();
   });
 });
 

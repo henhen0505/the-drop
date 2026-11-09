@@ -15,8 +15,14 @@ vi.mock('../../../../src/db/client', () => ({
   },
 }));
 
-import { matchGenres, clearGenreCache } from '../../../../src/modules/artists/genre-linker';
+import {
+  matchGenres,
+  clearGenreCache,
+  replaceArtistGenres,
+} from '../../../../src/modules/artists/genre-linker';
 import { db } from '../../../../src/db/client';
+import { artistGenres } from '../../../../src/db/schema/artists';
+import { createFakeTx, insertsInto } from '../../../helpers/fake-db';
 
 const MOCK_GENRES = [
   { id: 'g1', name: 'House', slug: 'house' },
@@ -36,6 +42,31 @@ describe('genre-linker', () => {
     vi.mocked(db.select).mockReturnValue({
       from: vi.fn().mockResolvedValue(MOCK_GENRES),
     } as never);
+  });
+
+  describe('replaceArtistGenres', () => {
+    it('deletes then inserts on the given tx, never on the global db', async () => {
+      const { tx, ops } = createFakeTx();
+
+      await replaceArtistGenres(tx, 'a1', ['g1', 'g2']);
+
+      expect(ops.map((o) => o.root)).toEqual(['delete', 'insert']);
+      const insert = insertsInto(ops, artistGenres)[0];
+      expect(insert?.steps.find((s) => s.name === 'values')?.args[0]).toEqual([
+        { artistId: 'a1', genreId: 'g1' },
+        { artistId: 'a1', genreId: 'g2' },
+      ]);
+      expect(db.delete).not.toHaveBeenCalled();
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for an empty list', async () => {
+      const { tx, ops } = createFakeTx();
+
+      await replaceArtistGenres(tx, 'a1', []);
+
+      expect(ops).toEqual([]);
+    });
   });
 
   describe('matchGenres', () => {

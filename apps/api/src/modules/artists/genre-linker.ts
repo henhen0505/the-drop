@@ -73,6 +73,19 @@ export async function matchGenres(externalTags: string[]): Promise<string[]> {
   return Array.from(matched);
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Same replace as linkArtistGenres, inside a caller-owned transaction (no-op on an empty list). */
+export async function replaceArtistGenres(
+  tx: Tx,
+  artistId: string,
+  genreIds: string[],
+): Promise<void> {
+  if (genreIds.length === 0) return;
+  await tx.delete(artistGenres).where(eq(artistGenres.artistId, artistId));
+  await tx.insert(artistGenres).values(genreIds.map((genreId) => ({ artistId, genreId })));
+}
+
 export async function linkArtistGenres(artistId: string, genreIds: string[]): Promise<void> {
   if (genreIds.length === 0) return;
 
