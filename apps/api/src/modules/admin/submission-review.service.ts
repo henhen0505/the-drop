@@ -100,6 +100,9 @@ export async function reviewSubmission(
   input: ReviewSubmissionInput,
 ): Promise<ReviewedSubmission> {
   return db.transaction(async (tx) => {
+    // Dedup-lock invariant: while holding this lock, never take a users-row lock stronger
+    // than FOR KEY SHARE, and never UPDATE a users row (every UPDATE conflicts with FOR SHARE).
+    // createSubmission holds users FOR SHARE and then waits on this lock, so the reverse closes a cycle.
     await acquireDedupLock(tx);
 
     const [submission] = await tx

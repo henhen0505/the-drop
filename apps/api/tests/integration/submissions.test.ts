@@ -162,14 +162,14 @@ describe('POST /api/v1/submissions', () => {
     });
   });
 
-  it("passes the submitter's id and role, and the validated body with a real Date, to the service", async () => {
+  it("passes only the submitter's id (no role), and the validated body with a real Date, to the service", async () => {
     await supertest(app)
       .post('/api/v1/submissions')
       .set('Authorization', AUTH_HEADER)
       .send(body({ venueId: VENUE_ID, artistNames: ['DJ Shadow'], ageRestriction: '21+' }));
 
     expect(submissionService.createSubmission).toHaveBeenCalledWith(
-      { id: 'user-1', role: 'USER' },
+      'user-1',
       expect.objectContaining({
         eventTitle: 'Underground Warehouse Rave',
         eventStartsAt: expect.any(Date),
@@ -180,7 +180,7 @@ describe('POST /api/v1/submissions', () => {
     );
   });
 
-  it('lets a promoter submit and tells the service they are a promoter', async () => {
+  it('lets a promoter submit; the service gets only the id, so the token role cannot decide auto-publish', async () => {
     actingAs('PROMOTER');
     vi.mocked(submissionService.createSubmission).mockResolvedValue({
       id: SUBMISSION_ID,
@@ -195,10 +195,7 @@ describe('POST /api/v1/submissions', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.data.status).toBe('APPROVED');
-    expect(vi.mocked(submissionService.createSubmission).mock.calls[0]?.[0]).toEqual({
-      id: 'user-1',
-      role: 'PROMOTER',
-    });
+    expect(vi.mocked(submissionService.createSubmission).mock.calls[0]?.[0]).toBe('user-1');
   });
 
   it('refuses an admin, per the contract (USER or PROMOTER only)', async () => {

@@ -12,7 +12,7 @@ function asyncHandler(fn: AsyncHandler): RequestHandler {
 
 export const createSubmission = asyncHandler(async (req, res) => {
   const result = await submissionService.createSubmission(
-    { id: req.user!.id, role: req.user!.role },
+    req.user!.id,
     req.body as CreateSubmissionInput,
   );
   res.status(201).json({ data: result });

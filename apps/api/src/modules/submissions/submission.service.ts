@@ -1,13 +1,14 @@
-import { and, count, desc, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
-import type { SubmissionStatus, UserRole } from '@the-drop/types';
-import { config } from '../../config/index';
+import { and, count, desc, eq, sql, type SQL } from 'drizzle-orm';
+import type { SubmissionStatus } from '@the-drop/types';
 import { db } from '../../db/client';
 import { communitySubmissions } from '../../db/schema/submissions';
+import { users } from '../../db/schema/users';
 import { venues } from '../../db/schema/venues';
 import type { DbTx } from '../../dedup/types';
-import { ConflictError, ValidationError } from '../../utils/errors';
+import { ConflictError, UnauthorizedError, ValidationError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
+import { getPromoterVetting } from '../users/role.service';
 import { convertSubmission } from './submission-conversion';
 import { toSubmissionView, type SubmissionRow, type SubmissionView } from './submission-view';
 import type { CreateSubmissionInput } from './submission.validation';
@@ -34,24 +35,6 @@ export interface MySubmissionsResult {
   cursor: string | null;
 }
 
-/** A promoter is vetted once enough of their submissions were approved or merged by an actual admin. */
-async function isVettedPromoter(tx: DbTx, userId: string): Promise<boolean> {
-  const threshold = config.submissions.promoterAutoPublishAfter;
-  if (threshold === 0) return true;
-
-  const [row] = await tx
-    .select({ reviewed: count() })
-    .from(communitySubmissions)
-    .where(
-      and(
-        eq(communitySubmissions.submitterId, userId),
-        inArray(communitySubmissions.status, ['APPROVED', 'MERGED']),
-        isNotNull(communitySubmissions.reviewedBy),
-      ),
-    );
-  return (row?.reviewed ?? 0) >= threshold;
-}
-
 /**
  * Publishes inside a savepoint so a conversion failure rolls back only the attempt: the
  * submission stays PENDING for an admin instead of the promoter's whole request failing.
@@ -76,10 +59,29 @@ async function tryAutoPublish(tx: DbTx, submission: SubmissionRow): Promise<bool
 }
 
 export async function createSubmission(
-  user: { id: string; role: UserRole },
+  userId: string,
   input: CreateSubmissionInput,
 ): Promise<CreateSubmissionResult> {
   return db.transaction(async (tx) => {
+    // First statement, on purpose. Auto-publish is decided from this DB row, never from the token.
+    // FOR SHARE makes a concurrent role change (FOR UPDATE) wait for this submission to commit, so
+    // "submitted while promoter" is linearizable. It comes before the insert because the insert's FK
+    // check takes a weaker lock on the same row; taking the stronger one first avoids a lock upgrade
+    // while a role change is queued.
+    //
+    // Dedup-lock invariant: this transaction holds users FOR SHARE and may then wait on the dedup
+    // advisory lock inside convertSubmission. Code that holds the dedup lock must therefore never take
+    // a users-row lock stronger than FOR KEY SHARE (FK checks from audit rows and reviewed_by columns
+    // take exactly that and are fine), or a cycle closes. The role-change path never takes the dedup lock.
+    const [account] = await tx
+      .select({ role: users.role, roleChangedAt: users.roleChangedAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .for('share');
+    // Same as requireCurrentRole: a valid token for a deleted account is a 401, not a 500 or a PENDING row.
+    if (!account) throw new UnauthorizedError('Account no longer exists');
+
     if (input.venueId) {
       const [venue] = await tx
         .select({ id: venues.id })
@@ -96,7 +98,7 @@ export async function createSubmission(
       .from(communitySubmissions)
       .where(
         and(
-          eq(communitySubmissions.submitterId, user.id),
+          eq(communitySubmissions.submitterId, userId),
           eq(communitySubmissions.status, 'PENDING'),
         ),
       );
@@ -109,7 +111,7 @@ export async function createSubmission(
     const [row] = await tx
       .insert(communitySubmissions)
       .values({
-        submitterId: user.id,
+        submitterId: userId,
         eventTitle: input.eventTitle,
         eventStartsAt: input.eventStartsAt,
         venueId: input.venueId ?? null,
@@ -127,7 +129,10 @@ export async function createSubmission(
       throw new Error('Failed to create submission');
     }
 
-    if (user.role === 'PROMOTER' && (await isVettedPromoter(tx, user.id))) {
+    if (
+      account.role === 'PROMOTER' &&
+      (await getPromoterVetting(tx, { userId, roleChangedAt: account.roleChangedAt })).vetted
+    ) {
       if (await tryAutoPublish(tx, row)) {
         return { id: row.id, status: 'APPROVED', createdAt: row.createdAt };
       }

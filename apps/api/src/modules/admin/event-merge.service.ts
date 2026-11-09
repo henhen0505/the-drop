@@ -30,6 +30,9 @@ export async function mergeEvents(
   const { keepEventId, mergeEventId } = input;
 
   await db.transaction(async (tx) => {
+    // Dedup-lock invariant: while holding this lock, never take a users-row lock stronger
+    // than FOR KEY SHARE, and never UPDATE a users row (every UPDATE conflicts with FOR SHARE).
+    // createSubmission holds users FOR SHARE and then waits on this lock, so the reverse closes a cycle.
     await acquireDedupLock(tx);
 
     const [keep] = await tx.select().from(events).where(eq(events.id, keepEventId)).limit(1);
