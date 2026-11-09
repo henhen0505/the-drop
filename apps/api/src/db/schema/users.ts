@@ -32,6 +32,8 @@ export const users = pgTable(
     priceMaxCents: integer('price_max'), // Cents, nullable = no preference
     googleId: text('google_id').unique(), // Google OAuth subject ID
     emailVerified: boolean('email_verified').notNull().default(false),
+    // Set when an admin changes the role through the app; NULL = never changed that way.
+    roleChangedAt: timestamp('role_changed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -39,5 +41,8 @@ export const users = pgTable(
     index('idx_users_email').on(table.email),
     index('idx_users_google_id').on(table.googleId).where(isNotNull(table.googleId)),
     index('idx_users_role').on(table.role),
+    index('idx_users_role_changed_at')
+      .on(table.roleChangedAt)
+      .where(isNotNull(table.roleChangedAt)),
   ],
 );

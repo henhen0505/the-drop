@@ -601,3 +601,44 @@ export interface TriggerSyncInput {
 export interface TriggerSyncResult {
   message: string;
 }
+
+// --- Admin: Users (apps/api/src/modules/admin/admin-user.service.ts
+// AdminUserListItem/AdminUserDetail; admin-user.validation.ts SetUserRoleInput) ---
+export interface AdminUserListItem {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: UserRole;
+  emailVerified: boolean;
+  createdAt: string;
+  roleChangedAt: string | null;
+}
+
+export interface PromoterVetting {
+  threshold: number;
+  approvedSincePromotion: number;
+  vetted: boolean;
+}
+
+export interface AdminUserRoleChange {
+  from: UserRole;
+  to: UserRole;
+  changedBy: { id: string; displayName: string } | null;
+  reason: string | null;
+  applicationId: string | null;
+  changedAt: string;
+}
+
+// latestPromoterApplication and reports are added with the promoter-application and reports features.
+export interface AdminUserDetail extends AdminUserListItem {
+  authMethods: { password: boolean; google: boolean };
+  submissions: { pending: number; approved: number; rejected: number; merged: number };
+  promoterVetting: PromoterVetting | null; // null unless role is PROMOTER
+  roleHistory: AdminUserRoleChange[]; // newest first, max 20
+}
+
+export interface SetUserRoleInput {
+  role: 'USER' | 'PROMOTER';
+  reason?: string;
+}

@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "role_changed_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "idx_users_role_changed_at" ON "users" USING btree ("role_changed_at") WHERE "users"."role_changed_at" is not null;
