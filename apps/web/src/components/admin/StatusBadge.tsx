@@ -1,6 +1,7 @@
 import styles from './StatusBadge.module.css';
 
-export type StatusBadgeVariant = 'event' | 'submission' | 'dedup' | 'confidence' | 'source';
+export type StatusBadgeVariant =
+  'event' | 'submission' | 'dedup' | 'confidence' | 'source' | 'role';
 
 // Every value these variants can take, mapped to a badge tone. Statuses not
 // listed here (there aren't any left, but new enum values fail safe) fall
@@ -22,6 +23,10 @@ const TONE_BY_VALUE: Record<string, 'positive' | 'negative' | 'neutral' | 'warni
   PENDING_REVIEW: 'warning',
   MANUAL_MERGED: 'positive',
   // Shared with SubmissionStatus's REJECTED above.
+  // UserRole
+  USER: 'neutral',
+  PROMOTER: 'positive',
+  ADMIN: 'warning',
 };
 
 interface StatusBadgeProps {
@@ -30,7 +35,7 @@ interface StatusBadgeProps {
 }
 
 /** Colored badge for any raw status/enum string -- EventStatus,
- * SubmissionStatus, DedupMatchStatus, ConfidenceLevel, SourceType. The
+ * SubmissionStatus, DedupMatchStatus, UserRole, ConfidenceLevel, SourceType. The
  * `variant` prop is informational only (kept for callers to document what
  * they're rendering); the color comes from the status value itself. */
 export function StatusBadge({ status, variant }: StatusBadgeProps) {

@@ -7,6 +7,8 @@ import AdminEventForm from './pages/admin/AdminEventForm';
 import AdminEvents from './pages/admin/AdminEvents';
 import AdminSubmissions from './pages/admin/AdminSubmissions';
 import AdminSyncStatus from './pages/admin/AdminSyncStatus';
+import AdminUserDetail from './pages/admin/AdminUserDetail';
+import AdminUsers from './pages/admin/AdminUsers';
 import ArtistProfile from './pages/ArtistProfile';
 import EventDetail from './pages/EventDetail';
 import EventDiscovery from './pages/EventDiscovery';
@@ -79,6 +81,8 @@ function App() {
         <Route path="events/new" element={<AdminEventForm />} />
         <Route path="events/:id/edit" element={<AdminEventForm />} />
         <Route path="submissions" element={<AdminSubmissions />} />
+        <Route path="users" element={<AdminUsers />} />
+        <Route path="users/:id" element={<AdminUserDetail />} />
         <Route path="dedup" element={<AdminDedupReview />} />
         <Route path="sync" element={<AdminSyncStatus />} />
       </Route>

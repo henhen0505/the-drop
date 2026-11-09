@@ -53,6 +53,11 @@
   font-weight: 600;
 }
 
+.confirmPrimary {
+  background-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
 .confirmButton:disabled {
   opacity: 0.6;
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import styles from './ConfirmDialog.module.css';
 
 interface ConfirmDialogProps {
@@ -6,6 +7,12 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   isConfirming?: boolean;
+  /** Disables the confirm button without showing the in-flight label. */
+  confirmDisabled?: boolean;
+  /** Confirm button color; danger for destructive actions. */
+  tone?: 'danger' | 'primary';
+  /** Extra content rendered between the message and the buttons. */
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -18,6 +25,9 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   isConfirming = false,
+  confirmDisabled = false,
+  tone = 'danger',
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -34,15 +44,16 @@ export function ConfirmDialog({
           {title}
         </h3>
         <p className={styles.message}>{message}</p>
+        {children}
         <div className={styles.actions}>
           <button type="button" className={styles.cancelButton} onClick={onCancel}>
             {cancelLabel}
           </button>
           <button
             type="button"
-            className={styles.confirmButton}
+            className={`${styles.confirmButton} ${tone === 'primary' ? styles.confirmPrimary : ''}`}
             onClick={onConfirm}
-            disabled={isConfirming}
+            disabled={isConfirming || confirmDisabled}
           >
             {isConfirming ? 'Working...' : confirmLabel}
           </button>

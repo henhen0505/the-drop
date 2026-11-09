@@ -4,6 +4,7 @@ import styles from './AdminSidebar.module.css';
 const NAV_LINKS = [
   { to: '/admin/events', label: 'Events' },
   { to: '/admin/submissions', label: 'Submissions' },
+  { to: '/admin/users', label: 'Users' },
   { to: '/admin/dedup', label: 'Dedup Review' },
   { to: '/admin/sync', label: 'Sync Status' },
 ];
