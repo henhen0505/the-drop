@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * Generates a URL-safe slug from an arbitrary string.
  * "Knock2 at Brooklyn Mirage!" -> "knock2-at-brooklyn-mirage"
@@ -26,3 +28,16 @@ export function slugifyWithSuffix(input: string): string {
   const suffix = Math.random().toString(36).slice(2, 8);
   return `${slugify(input)}-${suffix}`;
 }
+
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A slug an admin may type. A UUID-shaped slug is rejected: the public artist and venue lookups
+ * treat a UUID-shaped string as an id, so such a slug could never be reached.
+ */
+export const slugParam = z
+  .string()
+  .max(200)
+  .regex(SLUG_PATTERN, 'Use lowercase letters, digits and single hyphens')
+  .refine((value) => !UUID_PATTERN.test(value), { message: 'A slug cannot look like a UUID' });

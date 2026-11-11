@@ -20,6 +20,7 @@ import { recommendationRouter } from './modules/recommendations/recommendation.r
 import { submissionRouter } from './modules/submissions/submission.router';
 import { notificationRouter } from './modules/notifications/notification.router';
 import { adminEventRouter } from './modules/admin/admin-event.router';
+import { adminArtistRouter } from './modules/admin/admin-artist.router';
 import { adminUserRouter } from './modules/admin/admin-user.router';
 import { submissionReviewRouter } from './modules/admin/submission-review.router';
 import { promoterApplicationReviewRouter } from './modules/admin/promoter-application-review.router';
@@ -62,6 +63,7 @@ export function createApp(): Express {
   app.use('/api/v1/submissions', submissionRouter);
   app.use('/api/v1/notifications', notificationRouter);
   app.use('/api/v1/admin/events', adminEventRouter);
+  app.use('/api/v1/admin/artists', adminArtistRouter);
   app.use('/api/v1/admin/users', adminUserRouter);
   app.use('/api/v1/admin/submissions', submissionReviewRouter);
   app.use('/api/v1/admin/promoter-applications', promoterApplicationReviewRouter);

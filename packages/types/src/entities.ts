@@ -470,8 +470,11 @@ export interface CreateAdminEventInput {
   status?: 'DRAFT' | 'PUBLISHED';
 }
 
-/** `details.reason` on a 409 CONFLICT. STALE: the row changed since the client loaded it. */
-export type ConflictReason = 'STALE';
+/**
+ * `details.reason` on a 409 CONFLICT. STALE: the row changed since the client loaded it.
+ * DUPLICATE_*: other rows look like the one being saved; resend with the confirm flag to proceed.
+ */
+export type ConflictReason = 'STALE' | 'DUPLICATE_NAME' | 'DUPLICATE_VENUE';
 
 /** `error.details` of a 409 STALE response; `updatedAt` is the row's current value. */
 export interface StaleConflictDetails {
@@ -689,4 +692,117 @@ export interface PromoterStatus {
   vetting: PromoterVetting | null; // only when the DB role is PROMOTER
   canApply: boolean;
   reapplyAfter: string | null; // set while inside the post-rejection cooldown
+}
+
+// --- Admin artists (apps/api/src/modules/admin/admin-artist.*) ---
+
+/** Artist fields an admin edit can own; used as `field_provenance` keys. */
+export type LockableArtistField =
+  | 'name'
+  | 'bio'
+  | 'imageUrl'
+  | 'spotifyUrl'
+  | 'soundcloudUrl'
+  | 'appleMusicUrl'
+  | 'musicbrainzId'
+  | 'genres';
+
+/** `details` of a 409 DUPLICATE_NAME / DUPLICATE_VENUE response. */
+export interface DuplicateConflictDetails {
+  reason: Extract<ConflictReason, 'DUPLICATE_NAME' | 'DUPLICATE_VENUE'>;
+  matches: Array<{
+    id: string;
+    name: string;
+    slug?: string;
+    city?: string;
+    similarity?: number;
+    spotifyId?: string | null;
+  }>;
+}
+
+/** `details` of a 409 when a unique value (slug, spotifyId, musicbrainzId) is already on another row. */
+export interface UniqueFieldConflictDetails {
+  field: 'slug' | 'spotifyId' | 'musicbrainzId';
+  /** The row that holds the value. Absent when the clash was found by the database at write time. */
+  artistId?: string;
+}
+
+/** `details` of the 409 that blocks deleting an artist something still points at. */
+export interface ArtistReferencedConflictDetails {
+  eventCount: number;
+  followerCount: number;
+}
+
+export interface AdminArtistListItem {
+  id: string;
+  name: string;
+  slug: string;
+  imageUrl: string | null;
+  spotifyId: string | null;
+  primarySource: SourceType;
+  confidence: ConfidenceLevel;
+  followerCount: number;
+  eventCount: number;
+  lockedFields: LockableArtistField[];
+  createdAt: string;
+  /** Full microsecond precision; send it back unchanged as `expectedUpdatedAt`. */
+  updatedAt: string;
+}
+
+export interface AdminArtistDetail {
+  id: string;
+  name: string;
+  slug: string;
+  imageUrl: string | null;
+  bio: string | null;
+  spotifyId: string | null;
+  lastfmId: string | null;
+  musicbrainzId: string | null;
+  spotifyUrl: string | null;
+  soundcloudUrl: string | null;
+  appleMusicUrl: string | null;
+  genres: GenreDetail[];
+  primarySource: SourceType;
+  confidence: ConfidenceLevel;
+  fieldProvenance: Record<string, SourceType>;
+  lockedFields: LockableArtistField[];
+  followerCount: number;
+  eventCount: number;
+  upcomingEventCount: number;
+  lastVerifiedAt: string | null;
+  createdAt: string;
+  /** Full microsecond precision; send it back unchanged as `expectedUpdatedAt`. */
+  updatedAt: string;
+}
+
+export interface CreateAdminArtistInput {
+  name: string;
+  slug?: string;
+  bio?: string;
+  imageUrl?: string;
+  spotifyId?: string;
+  musicbrainzId?: string;
+  spotifyUrl?: string;
+  soundcloudUrl?: string;
+  appleMusicUrl?: string;
+  genreIds?: string[];
+  confirmDuplicateName?: boolean;
+}
+
+export interface UpdateAdminArtistInput {
+  /** The `updatedAt` of the snapshot the edit was made against; a mismatch is a 409 STALE. */
+  expectedUpdatedAt: string;
+  name?: string;
+  slug?: string;
+  bio?: string | null;
+  imageUrl?: string | null;
+  spotifyId?: string | null;
+  musicbrainzId?: string | null;
+  spotifyUrl?: string | null;
+  soundcloudUrl?: string | null;
+  appleMusicUrl?: string | null;
+  genreIds?: string[];
+  /** Hand these fields back to sync: removes the ADMIN stamp. */
+  unlockFields?: LockableArtistField[];
+  confirmDuplicateName?: boolean;
 }
