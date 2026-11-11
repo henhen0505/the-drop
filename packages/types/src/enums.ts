@@ -64,6 +64,7 @@ export const NOTIFICATION_TYPES = [
   'SUBMISSION_APPROVED',
   'SUBMISSION_REJECTED',
   'ROLE_CHANGED',
+  'PROMOTER_APPLICATION_REJECTED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

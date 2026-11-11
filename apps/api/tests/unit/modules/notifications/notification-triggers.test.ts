@@ -13,6 +13,7 @@ import { config } from '../../../../src/config';
 import { db } from '../../../../src/db/client';
 import { events } from '../../../../src/db/schema/events';
 import { notificationPreferences, notifications } from '../../../../src/db/schema/notifications';
+import { promoterApplications } from '../../../../src/db/schema/promoter-applications';
 import { users } from '../../../../src/db/schema/users';
 import { dedupKeys } from '../../../../src/modules/notifications/notification-keys';
 import {
@@ -20,6 +21,7 @@ import {
   scanEventCancelled,
   scanEventRescheduled,
   scanEventTomorrow,
+  scanPromoterApplicationRejections,
   scanRoleChanges,
   scanSubmissionUpdates,
 } from '../../../../src/modules/notifications/notification-triggers';
@@ -810,5 +812,83 @@ describe('scanRoleChanges', () => {
     });
 
     expect(await scanRoleChanges()).toBe(0);
+  });
+});
+
+describe('scanPromoterApplicationRejections', () => {
+  const row = { userId: 'u1', applicationId: 'a1', reviewNotes: 'internal note' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sends the fixed copy and only the application id as data', async () => {
+    useWorld({ mainRows: [row] });
+
+    const count = await scanPromoterApplicationRejections();
+
+    expect(count).toBe(1);
+    expect(insertedValues()).toEqual([
+      {
+        userId: 'u1',
+        type: 'PROMOTER_APPLICATION_REJECTED',
+        dedupKey: 'PROMOTER_APPLICATION_REJECTED:a1',
+        title: "Your promoter application wasn't approved",
+        body: 'See your profile for details.',
+        data: { applicationId: 'a1' },
+      },
+    ]);
+  });
+
+  it('never selects or copies the review notes', async () => {
+    useWorld({ mainRows: [row] });
+
+    await scanPromoterApplicationRejections();
+
+    expect(JSON.stringify(insertedValues())).not.toContain('internal note');
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === promoterApplications);
+    expect(selectedKeys(select as RecordedOp)).not.toContain('reviewNotes');
+  });
+
+  it('takes the key from the builder', async () => {
+    useWorld({ mainRows: [row] });
+
+    await scanPromoterApplicationRejections();
+
+    expect(insertedValues()[0]?.dedupKey).toBe(
+      dedupKeys.PROMOTER_APPLICATION_REJECTED({ applicationId: 'a1' }).dedupKey,
+    );
+  });
+
+  it('queries REJECTED rows over a literal 24 hour window, bounded by now()', async () => {
+    useWorld({ mainRows: [] });
+
+    await scanPromoterApplicationRejections();
+
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === promoterApplications);
+    const where = whereOf(select, dialect);
+    expect(where.sql).toContain("interval '24 hours'");
+    expect(where.sql).toContain('"promoter_applications"."reviewed_at" >= now()');
+    expect(where.sql).toContain('"promoter_applications"."reviewed_at" <= now()');
+    expect(where.params).toEqual(['REJECTED']);
+  });
+
+  it('does not read notification preferences', async () => {
+    useWorld({ mainRows: [row] });
+
+    await scanPromoterApplicationRejections();
+
+    expect(ops.some((op) => op.root === 'select' && tableOf(op) === notificationPreferences)).toBe(
+      false,
+    );
+  });
+
+  it('reports zero when the key already exists', async () => {
+    useWorld({
+      mainRows: [row],
+      conflictingKeys: ['PROMOTER_APPLICATION_REJECTED:a1'],
+    });
+
+    expect(await scanPromoterApplicationRejections()).toBe(0);
   });
 });

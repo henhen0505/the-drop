@@ -81,4 +81,10 @@ export const dedupKeys = {
     type: 'ROLE_CHANGED',
     dedupKey: `ROLE_CHANGED:${p.userId}:${p.roleChangedAt.toISOString()}:${p.role}`,
   }),
+  PROMOTER_APPLICATION_REJECTED: (p: {
+    applicationId: string;
+  }): Keyed<'PROMOTER_APPLICATION_REJECTED'> => ({
+    type: 'PROMOTER_APPLICATION_REJECTED',
+    dedupKey: `PROMOTER_APPLICATION_REJECTED:${p.applicationId}`,
+  }),
 } satisfies Record<NotificationType, (payload: never) => Keyed<NotificationType>>;

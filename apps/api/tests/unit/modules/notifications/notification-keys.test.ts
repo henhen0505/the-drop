@@ -60,6 +60,12 @@ describe('dedupKeys', () => {
       dedupKeys.ROLE_CHANGED({ ...base, role: 'USER' }).dedupKey,
     );
   });
+  it('builds PROMOTER_APPLICATION_REJECTED from the application id', () => {
+    expect(dedupKeys.PROMOTER_APPLICATION_REJECTED({ applicationId: 'a1' })).toEqual({
+      type: 'PROMOTER_APPLICATION_REJECTED',
+      dedupKey: 'PROMOTER_APPLICATION_REJECTED:a1',
+    });
+  });
   it('has exactly one builder per notification type', () => {
     expect(Object.keys(dedupKeys).sort()).toEqual([...NOTIFICATION_TYPES].sort());
   });

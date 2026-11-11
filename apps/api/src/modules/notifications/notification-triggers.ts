@@ -5,6 +5,7 @@ import { db } from '../../db/client';
 import { artists } from '../../db/schema/artists';
 import { eventArtists, events } from '../../db/schema/events';
 import { notificationPreferences, notifications } from '../../db/schema/notifications';
+import { promoterApplications } from '../../db/schema/promoter-applications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
 import { userArtistFollows, userEventStates } from '../../db/schema/user-event-states';
@@ -336,6 +337,34 @@ export async function scanRoleChanges(): Promise<number> {
       data: { role: row.role },
     });
   }
+
+  return insertNotifications(candidates);
+}
+
+/**
+ * Promoter applications rejected in the last 24 hours. Sent regardless of notification preferences.
+ * The admin's review notes are shown on the applicant's profile and never copied here.
+ */
+export async function scanPromoterApplicationRejections(): Promise<number> {
+  const rows = await db
+    .select({ userId: promoterApplications.userId, applicationId: promoterApplications.id })
+    .from(promoterApplications)
+    .where(
+      and(
+        eq(promoterApplications.status, 'REJECTED'),
+        sql`${promoterApplications.reviewedAt} >= now() - interval '24 hours'`,
+        // Skips future-dated and 'infinity' values (hand-written SQL only).
+        sql`${promoterApplications.reviewedAt} <= now()`,
+      ),
+    );
+
+  const candidates: Candidate[] = rows.map((row) => ({
+    userId: row.userId,
+    ...dedupKeys.PROMOTER_APPLICATION_REJECTED({ applicationId: row.applicationId }),
+    title: "Your promoter application wasn't approved",
+    body: 'See your profile for details.',
+    data: { applicationId: row.applicationId },
+  }));
 
   return insertNotifications(candidates);
 }
