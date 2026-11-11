@@ -724,7 +724,7 @@ describe('scanRoleChanges', () => {
       {
         userId: 'u1',
         type: 'ROLE_CHANGED',
-        dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z',
+        dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z:PROMOTER',
         title: "You're now a promoter on The Drop",
         body: 'Once 3 of your submissions are approved, new ones publish automatically.',
         data: { role: 'PROMOTER' },
@@ -776,7 +776,7 @@ describe('scanRoleChanges', () => {
     await scanRoleChanges();
 
     expect(insertedValues()[0]?.dedupKey).toBe(
-      dedupKeys.ROLE_CHANGED({ userId: 'u1', roleChangedAt: changedAt }).dedupKey,
+      dedupKeys.ROLE_CHANGED({ userId: 'u1', roleChangedAt: changedAt, role: 'USER' }).dedupKey,
     );
   });
 
@@ -806,7 +806,7 @@ describe('scanRoleChanges', () => {
   it('reports zero when the key already exists', async () => {
     useWorld({
       mainRows: [{ userId: 'u1', role: 'USER', roleChangedAt: changedAt }],
-      conflictingKeys: ['ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z'],
+      conflictingKeys: ['ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z:USER'],
     });
 
     expect(await scanRoleChanges()).toBe(0);

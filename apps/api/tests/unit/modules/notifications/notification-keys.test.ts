@@ -42,10 +42,23 @@ describe('dedupKeys', () => {
       dedupKey: 'SUBMISSION_REJECTED:s1',
     });
   });
-  it('builds ROLE_CHANGED from the user and the millisecond ISO timestamp', () => {
+  it('builds ROLE_CHANGED from the user, the millisecond ISO timestamp and the role', () => {
     expect(
-      dedupKeys.ROLE_CHANGED({ userId: 'u1', roleChangedAt: new Date('2026-11-07T03:04:05.678Z') }),
-    ).toEqual({ type: 'ROLE_CHANGED', dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z' });
+      dedupKeys.ROLE_CHANGED({
+        userId: 'u1',
+        roleChangedAt: new Date('2026-11-07T03:04:05.678Z'),
+        role: 'PROMOTER',
+      }),
+    ).toEqual({
+      type: 'ROLE_CHANGED',
+      dedupKey: 'ROLE_CHANGED:u1:2026-11-07T03:04:05.678Z:PROMOTER',
+    });
+  });
+  it('gives ROLE_CHANGED different keys for the same user and timestamp with different roles', () => {
+    const base = { userId: 'u1', roleChangedAt: new Date('2026-11-07T03:04:05.678Z') };
+    expect(dedupKeys.ROLE_CHANGED({ ...base, role: 'PROMOTER' }).dedupKey).not.toBe(
+      dedupKeys.ROLE_CHANGED({ ...base, role: 'USER' }).dedupKey,
+    );
   });
   it('has exactly one builder per notification type', () => {
     expect(Object.keys(dedupKeys).sort()).toEqual([...NOTIFICATION_TYPES].sort());

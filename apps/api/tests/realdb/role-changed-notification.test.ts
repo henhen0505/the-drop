@@ -95,7 +95,11 @@ describe('ROLE_CHANGED notification against real Postgres', () => {
     expect(rows[0]).toMatchObject({
       type: 'ROLE_CHANGED',
       title: "You're now a promoter on The Drop",
-      dedupKey: dedupKeys.ROLE_CHANGED({ userId: target, roleChangedAt: roleChangedAt! }).dedupKey,
+      dedupKey: dedupKeys.ROLE_CHANGED({
+        userId: target,
+        roleChangedAt: roleChangedAt!,
+        role: 'PROMOTER',
+      }).dedupKey,
       data: { role: 'PROMOTER' },
     });
     expect(rows[0]?.body).toMatch(/publish automatically\.$/);
@@ -162,14 +166,43 @@ describe('ROLE_CHANGED notification against real Postgres', () => {
 
     const rows = await roleNotifications(target);
     expect(rows).toHaveLength(2);
-    const keyOf = (d: Date) =>
-      dedupKeys.ROLE_CHANGED({ userId: target, roleChangedAt: d }).dedupKey;
-    expect(rows.find((r) => r.dedupKey === keyOf(first.roleChangedAt!))).toMatchObject({
+    const keyOf = (d: Date, role: 'USER' | 'PROMOTER') =>
+      dedupKeys.ROLE_CHANGED({ userId: target, roleChangedAt: d, role }).dedupKey;
+    expect(rows.find((r) => r.dedupKey === keyOf(first.roleChangedAt!, 'PROMOTER'))).toMatchObject({
       title: "You're now a promoter on The Drop",
       data: { role: 'PROMOTER' },
     });
-    expect(rows.find((r) => r.dedupKey === keyOf(second.roleChangedAt!))).toMatchObject({
+    expect(rows.find((r) => r.dedupKey === keyOf(second.roleChangedAt!, 'USER'))).toMatchObject({
       title: 'Your promoter access was removed',
+      data: { role: 'USER' },
+    });
+  });
+
+  it('notifies an opposite role change that keeps the same role_changed_at', async () => {
+    const admin = await makeUser('ADMIN');
+    const target = await makeUser('USER');
+    await change(admin, target, 'PROMOTER');
+    await scanRoleChanges();
+    expect(await roleNotifications(target)).toHaveLength(1);
+
+    // Same stored value, so the timestamp part of the key is identical; only the role differs.
+    await db.execute(
+      sql`update users set role = 'USER', role_changed_at = role_changed_at where id = ${target}`,
+    );
+    const { roleChangedAt } = await userRow(target);
+    await scanRoleChanges();
+
+    const rows = await roleNotifications(target);
+    expect(rows).toHaveLength(2);
+    const keyOf = (role: 'USER' | 'PROMOTER') =>
+      dedupKeys.ROLE_CHANGED({ userId: target, roleChangedAt: roleChangedAt!, role }).dedupKey;
+    expect(rows.find((r) => r.dedupKey === keyOf('PROMOTER'))).toMatchObject({
+      title: "You're now a promoter on The Drop",
+      data: { role: 'PROMOTER' },
+    });
+    expect(rows.find((r) => r.dedupKey === keyOf('USER'))).toMatchObject({
+      title: 'Your promoter access was removed',
+      body: 'New submissions will be reviewed before they go live.',
       data: { role: 'USER' },
     });
   });

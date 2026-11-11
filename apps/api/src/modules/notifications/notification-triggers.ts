@@ -317,12 +317,16 @@ export async function scanRoleChanges(): Promise<number> {
   const threshold = config.submissions.promoterAutoPublishAfter;
   const candidates: Candidate[] = [];
   for (const row of rows) {
-    // The query filters nulls out; this narrows the type.
-    if (!row.roleChangedAt) continue;
+    // The query filters out nulls and ADMIN; this narrows the types.
+    if (!row.roleChangedAt || row.role === 'ADMIN') continue;
     const promoted = row.role === 'PROMOTER';
     candidates.push({
       userId: row.userId,
-      ...dedupKeys.ROLE_CHANGED({ userId: row.userId, roleChangedAt: row.roleChangedAt }),
+      ...dedupKeys.ROLE_CHANGED({
+        userId: row.userId,
+        roleChangedAt: row.roleChangedAt,
+        role: row.role,
+      }),
       title: promoted ? "You're now a promoter on The Drop" : 'Your promoter access was removed',
       body: promoted
         ? threshold === 0

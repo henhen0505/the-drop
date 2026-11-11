@@ -72,8 +72,13 @@ export const dedupKeys = {
   }),
   // roleChangedAt.toISOString() is millisecond precision (node-postgres parses the microsecond
   // timestamptz into a JS Date), so this key is defined here only and must not be rebuilt in SQL.
-  ROLE_CHANGED: (p: { userId: string; roleChangedAt: Date }): Keyed<'ROLE_CHANGED'> => ({
+  // The role is in the key so two opposite changes in the same millisecond do not collide.
+  ROLE_CHANGED: (p: {
+    userId: string;
+    roleChangedAt: Date;
+    role: 'USER' | 'PROMOTER';
+  }): Keyed<'ROLE_CHANGED'> => ({
     type: 'ROLE_CHANGED',
-    dedupKey: `ROLE_CHANGED:${p.userId}:${p.roleChangedAt.toISOString()}`,
+    dedupKey: `ROLE_CHANGED:${p.userId}:${p.roleChangedAt.toISOString()}:${p.role}`,
   }),
 } satisfies Record<NotificationType, (payload: never) => Keyed<NotificationType>>;
