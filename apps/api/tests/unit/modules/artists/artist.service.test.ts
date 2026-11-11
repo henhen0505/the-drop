@@ -47,6 +47,38 @@ describe('followArtist', () => {
 
     await expect(followArtist('u-1', 'a-1')).rejects.toBeInstanceOf(ConflictError);
   });
+
+  const wrapped = (cause: object) =>
+    new DrizzleQueryError('insert', [], Object.assign(new Error('pg'), cause));
+
+  it('maps a deadlock (40P01) to a retryable 409', async () => {
+    installFakeDb(mockDb, [], () => Promise.reject(wrapped({ code: '40P01' })));
+
+    const err = await followArtist('u-1', 'a-1').catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as ConflictError).message).toMatch(/retry/);
+  });
+
+  it('maps a foreign-key violation on the artist to 404', async () => {
+    installFakeDb(mockDb, [], () =>
+      Promise.reject(
+        wrapped({ code: '23503', constraint: 'user_artist_follows_artist_id_artists_id_fk' }),
+      ),
+    );
+
+    await expect(followArtist('u-1', 'a-1')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('rethrows a foreign-key violation on the user', async () => {
+    const userFk = wrapped({
+      code: '23503',
+      constraint: 'user_artist_follows_user_id_users_id_fk',
+    });
+    installFakeDb(mockDb, [], () => Promise.reject(userFk));
+
+    await expect(followArtist('u-1', 'a-1')).rejects.toBe(userFk);
+  });
 });
 
 describe('unfollowArtist', () => {
@@ -59,6 +91,19 @@ describe('unfollowArtist', () => {
 
     expect(ops.filter((op) => op.root === 'delete')).toHaveLength(1);
     expect(updatesOf(ops, artists)).toHaveLength(0);
+  });
+
+  it('maps a deadlock (40P01) to a retryable 409', async () => {
+    installFakeDb(mockDb, [], () =>
+      Promise.reject(
+        new DrizzleQueryError('delete', [], Object.assign(new Error('pg'), { code: '40P01' })),
+      ),
+    );
+
+    const err = await unfollowArtist('u-1', 'a-1').catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as ConflictError).message).toMatch(/retry/);
   });
 
   it('throws NotFoundError when nothing was deleted', async () => {

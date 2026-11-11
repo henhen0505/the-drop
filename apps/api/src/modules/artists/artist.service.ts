@@ -6,8 +6,17 @@ import { eventArtists, events } from '../../db/schema/events';
 import { genres } from '../../db/schema/genres';
 import { userArtistFollows } from '../../db/schema/user-event-states';
 import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
-import { isUniqueViolation } from '../../utils/pg-error';
+import {
+  isDeadlockDetected,
+  isForeignKeyViolation,
+  isUniqueViolation,
+  pgErrorConstraint,
+} from '../../utils/pg-error';
 import { decodeCursor, encodeCursor, parseLimit } from '../../utils/pagination';
+
+// The follow trigger updates the artist row, which can deadlock with a catalog write.
+const DEADLOCK_MESSAGE = 'Another change to this artist is in progress; retry';
+const FOLLOW_ARTIST_FK = 'user_artist_follows_artist_id_artists_id_fk';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -273,16 +282,27 @@ export async function followArtist(userId: string, artistId: string): Promise<Fo
     if (isUniqueViolation(err)) {
       throw new ConflictError('Already following this artist');
     }
+    // The artist was deleted between the page load and the follow.
+    if (isForeignKeyViolation(err) && pgErrorConstraint(err) === FOLLOW_ARTIST_FK) {
+      throw new NotFoundError('Artist not found');
+    }
+    if (isDeadlockDetected(err)) throw new ConflictError(DEADLOCK_MESSAGE);
     throw err;
   }
 }
 
 export async function unfollowArtist(userId: string, artistId: string): Promise<void> {
   // artists.follower_count is maintained by the trg_follower_count trigger
-  const deleted = await db
-    .delete(userArtistFollows)
-    .where(and(eq(userArtistFollows.userId, userId), eq(userArtistFollows.artistId, artistId)))
-    .returning();
+  let deleted: unknown[];
+  try {
+    deleted = await db
+      .delete(userArtistFollows)
+      .where(and(eq(userArtistFollows.userId, userId), eq(userArtistFollows.artistId, artistId)))
+      .returning();
+  } catch (err) {
+    if (isDeadlockDetected(err)) throw new ConflictError(DEADLOCK_MESSAGE);
+    throw err;
+  }
 
   if (deleted.length === 0) {
     throw new NotFoundError('Not following this artist');

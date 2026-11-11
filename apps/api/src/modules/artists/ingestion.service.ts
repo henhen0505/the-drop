@@ -13,11 +13,12 @@ import type { SpotifyArtistResult } from '../../integrations/spotify';
 import type { LastfmArtistResult } from '../../integrations/lastfm';
 import type { MusicBrainzArtistResult } from '../../integrations/musicbrainz';
 import { slugify, slugifyWithSuffix } from '../../utils/slug';
-import { NotImplementedError } from '../../utils/errors';
+import { NotFoundError, NotImplementedError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { matchGenres, linkArtistGenres, replaceArtistGenres } from './genre-linker';
 import { planArtistRefresh } from './artist-provenance';
-import type { ExistingArtistForRefresh } from './artist-provenance';
+import type { ArtistRefreshColumns, ExistingArtistForRefresh } from './artist-provenance';
+import { mapArtistWriteError } from './artist-write-errors';
 
 type FieldProvenance = Record<string, SourceType>;
 
@@ -137,9 +138,34 @@ export interface IngestResult {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
- * Applies a refresh to an existing artist under a row lock. FOR NO KEY UPDATE serializes with an admin
- * edit (same lock) but not with the FOR KEY SHARE that pipeline inserts into event_artists take, and it
- * never takes the dedup advisory lock. Exported so the real-DB lane can drive it with fixed data.
+ * Thrown by a NO KEY UPDATE refresh that finds it must change musicbrainz_id. Naming a unique column
+ * in SET needs a FOR UPDATE-strength row lock, and a transaction must not upgrade a lock it already
+ * holds (a concurrent follow insert would deadlock with it), so the caller reruns the refresh with
+ * FOR UPDATE from the start.
+ */
+export class RefreshNeedsExclusiveLock extends Error {
+  constructor() {
+    super('Refresh changes musicbrainz_id and needs FOR UPDATE');
+    this.name = 'RefreshNeedsExclusiveLock';
+  }
+}
+
+// A refresh may name musicbrainz_id in SET (which needs the exclusive lock) but never slug or
+// spotify_id. If the column type ever gains one of those, this stops compiling.
+const refreshWritesNoOtherUniqueColumn: Extract<
+  keyof ArtistRefreshColumns,
+  'slug' | 'spotifyId'
+> extends never
+  ? true
+  : never = true;
+void refreshWritesNoOtherUniqueColumn;
+
+/**
+ * Applies a refresh to an existing artist under a row lock. The default FOR NO KEY UPDATE serializes
+ * with an admin edit (same lock) but not with the FOR KEY SHARE that pipeline inserts into
+ * event_artists take, and it never takes the dedup advisory lock. When the plan changes
+ * musicbrainz_id it throws RefreshNeedsExclusiveLock before writing, so the caller can rerun with
+ * 'update' (see runArtistRefresh). Exported so the real-DB lane can drive it with fixed data.
  */
 export async function refreshExistingArtist(
   tx: Tx,
@@ -147,14 +173,15 @@ export async function refreshExistingArtist(
   merged: MergedArtistData,
   genreIds: string[],
   sources: SourceType[],
+  lockMode: 'no key update' | 'update' = 'no key update',
 ): Promise<IngestResult> {
   const [row] = await tx
     .select()
     .from(artists)
     .where(eq(artists.spotifyId, spotifyId))
     .limit(1)
-    .for('no key update');
-  if (!row) throw new Error(`Artist with spotifyId ${spotifyId} vanished before refresh`);
+    .for(lockMode);
+  if (!row) throw new NotFoundError('Artist not found');
 
   const existing: ExistingArtistForRefresh = {
     name: row.name,
@@ -178,6 +205,10 @@ export async function refreshExistingArtist(
   const plan = planArtistRefresh(existing, merged, genreIds, {
     preserveOnNull: true,
   });
+  // Decided from the locked row, before any write, so a rerun starts from a clean transaction.
+  if (lockMode === 'no key update' && 'musicbrainzId' in plan.columns) {
+    throw new RefreshNeedsExclusiveLock();
+  }
 
   const now = new Date();
   await tx
@@ -202,6 +233,33 @@ export async function refreshExistingArtist(
     skippedLocked: plan.skippedLocked,
     nullsPreserved: plan.preservedNull,
   };
+}
+
+/**
+ * Runs a refresh in its own transaction. Most refreshes need only FOR NO KEY UPDATE; one that changes
+ * musicbrainz_id is rerun in a fresh transaction with FOR UPDATE. Database errors are mapped here,
+ * outside the transactions.
+ */
+export async function runArtistRefresh(
+  spotifyId: string,
+  merged: MergedArtistData,
+  genreIds: string[],
+  sources: SourceType[],
+): Promise<IngestResult> {
+  try {
+    try {
+      return await db.transaction((tx) =>
+        refreshExistingArtist(tx, spotifyId, merged, genreIds, sources),
+      );
+    } catch (err) {
+      if (!(err instanceof RefreshNeedsExclusiveLock)) throw err;
+    }
+    return await db.transaction((tx) =>
+      refreshExistingArtist(tx, spotifyId, merged, genreIds, sources, 'update'),
+    );
+  } catch (err) {
+    throw mapArtistWriteError(err);
+  }
 }
 
 export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult> {
@@ -232,27 +290,32 @@ export async function ingestBySpotifyId(spotifyId: string): Promise<IngestResult
   const genreIds = await matchGenres(merged.externalTags);
 
   if (existing) {
-    return db.transaction((tx) => refreshExistingArtist(tx, spotifyId, merged, genreIds, sources));
+    return runArtistRefresh(spotifyId, merged, genreIds, sources);
   }
 
   const slug = await generateUniqueSlug(merged.name);
-  const [created] = await db
-    .insert(artists)
-    .values({
-      name: merged.name,
-      slug,
-      imageUrl: merged.imageUrl,
-      bio: merged.bio,
-      spotifyId: merged.spotifyId,
-      lastfmId: merged.lastfmId,
-      musicbrainzId: merged.musicbrainzId,
-      spotifyUrl: merged.spotifyUrl,
-      primarySource: merged.primarySource,
-      confidence: merged.confidence,
-      fieldProvenance: merged.fieldProvenance,
-      lastVerifiedAt: new Date(),
-    })
-    .returning();
+  let created: typeof artists.$inferSelect | undefined;
+  try {
+    [created] = await db
+      .insert(artists)
+      .values({
+        name: merged.name,
+        slug,
+        imageUrl: merged.imageUrl,
+        bio: merged.bio,
+        spotifyId: merged.spotifyId,
+        lastfmId: merged.lastfmId,
+        musicbrainzId: merged.musicbrainzId,
+        spotifyUrl: merged.spotifyUrl,
+        primarySource: merged.primarySource,
+        confidence: merged.confidence,
+        fieldProvenance: merged.fieldProvenance,
+        lastVerifiedAt: new Date(),
+      })
+      .returning();
+  } catch (err) {
+    throw mapArtistWriteError(err);
+  }
 
   if (!created) throw new Error('Failed to create artist');
 

@@ -4,11 +4,14 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import { db, pool } from '../../src/db/client';
 import { artistGenres, artists } from '../../src/db/schema/artists';
 import { genres } from '../../src/db/schema/genres';
+import { users } from '../../src/db/schema/users';
 import {
   mergeSourceData,
   refreshExistingArtist,
+  runArtistRefresh,
   type MergedArtistData,
 } from '../../src/modules/artists/ingestion.service';
+import { ConflictError } from '../../src/utils/errors';
 import { pgErrorCode } from '../../src/utils/pg-error';
 
 // Real Postgres, migrations applied (see vitest.realdb.config.ts). The unit tests only see the
@@ -17,6 +20,7 @@ import { pgErrorCode } from '../../src/utils/pg-error';
 
 const artistIds: string[] = [];
 const genreIds: string[] = [];
+const userIds: string[] = [];
 
 async function makeArtist(overrides: Partial<typeof artists.$inferInsert> = {}) {
   const tag = randomUUID();
@@ -45,6 +49,48 @@ async function makeGenre(): Promise<string> {
   if (!row) throw new Error('genre insert returned no row');
   genreIds.push(row.id);
   return row.id;
+}
+
+async function makeUser(): Promise<string> {
+  const tag = randomUUID();
+  const [row] = await db
+    .insert(users)
+    .values({
+      email: `realdb-${tag}@example.test`,
+      displayName: `realdb-user-${tag}`,
+      role: 'USER',
+    })
+    .returning({ id: users.id });
+  if (!row) throw new Error('user insert returned no row');
+  userIds.push(row.id);
+  return row.id;
+}
+
+/** Rejects if the promise has not settled within ms, so a failed test cannot hang on a lock. */
+async function within<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not finish within ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, guard]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Polls (bounded at 5 s, no fixed sleeps) until a backend is blocked by the one on connection `pid`. */
+async function waitForWaiterOn(pid: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const res = await pool.query(
+      'select count(*)::int as n from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+      [pid],
+    );
+    if (Number((res.rows[0] as { n: number }).n) > 0) return;
+    if (Date.now() > deadline) throw new Error(`nothing ever blocked on backend ${pid}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 async function artistRow(id: string) {
@@ -91,6 +137,7 @@ afterEach(async () => {
   if (artistIds.length > 0)
     await db.delete(artists).where(inArray(artists.id, artistIds.splice(0)));
   if (genreIds.length > 0) await db.delete(genres).where(inArray(genres.id, genreIds.splice(0)));
+  if (userIds.length > 0) await db.delete(users).where(inArray(users.id, userIds.splice(0)));
 });
 
 afterAll(async () => {
@@ -306,6 +353,7 @@ describe('refreshExistingArtist against real Postgres', () => {
   it('accepted escalation: when musicbrainz_id really changes, FOR KEY SHARE waits until the refresh commits', async () => {
     const artist = await makeArtist();
     const merged = mergedFor(artist.spotifyId!, { musicbrainzId: randomUUID() });
+    // 'update' is the lock runArtistRefresh uses for a refresh that changes the MBID.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -316,7 +364,7 @@ describe('refreshExistingArtist against real Postgres', () => {
     });
 
     const refresh = db.transaction(async (tx) => {
-      await refreshExistingArtist(tx, artist.spotifyId!, merged, [], ['SPOTIFY']);
+      await refreshExistingArtist(tx, artist.spotifyId!, merged, [], ['SPOTIFY'], 'update');
       locked();
       await gate;
     });
@@ -414,5 +462,72 @@ describe('refreshExistingArtist against real Postgres', () => {
       admin.release(broken ? true : undefined);
       if (refresh) await refresh.catch(() => undefined);
     }
+  });
+});
+
+describe('runArtistRefresh against real Postgres', () => {
+  it("a refresh that changes the MBID takes FOR UPDATE from the start, so a holder's own follow insert cannot deadlock with it", async () => {
+    const user = await makeUser();
+    const artist = await makeArtist();
+    const merged = mergedFor(artist.spotifyId!, { musicbrainzId: randomUUID() });
+
+    // A pipeline-style transaction that has passed an FK check (FOR KEY SHARE on the artist), and then
+    // follows the artist, which fires the trigger that updates the artist row.
+    const holder = await pool.connect();
+    let refresh: Promise<unknown> | undefined;
+    let broken = false;
+    try {
+      await holder.query('begin');
+      await holder.query(`set local lock_timeout = '8s'`); // hang guard
+      const pidRes = await holder.query('select pg_backend_pid() as pid');
+      const holderPid = Number((pidRes.rows[0] as { pid: number }).pid);
+      await holder.query('select id from artists where id = $1 for key share', [artist.id]);
+
+      // Attempt 1 (NO KEY UPDATE) finds the MBID change and gives up; attempt 2 (FOR UPDATE) queues on the holder.
+      refresh = runArtistRefresh(artist.spotifyId!, merged, [], ['SPOTIFY']);
+      refresh.catch(() => undefined);
+      await waitForWaiterOn(holderPid);
+
+      await within(
+        holder.query('insert into user_artist_follows (user_id, artist_id) values ($1, $2)', [
+          user,
+          artist.id,
+        ]),
+        3000,
+        'follow insert behind the queued refresh',
+      );
+      await holder.query('commit');
+      await within(refresh, 10_000, 'refresh');
+    } catch (err) {
+      broken = true;
+      throw err;
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release(broken ? true : undefined);
+      if (refresh) await refresh.catch(() => undefined);
+    }
+
+    const row = await artistRow(artist.id);
+    expect(row.musicbrainzId).toBe(merged.musicbrainzId);
+    expect(row.followerCount).toBe(1);
+  });
+
+  it('turns an MBID already held by another artist into a 409 and leaves the refreshed artist untouched', async () => {
+    const mbid = randomUUID();
+    await makeArtist({ musicbrainzId: mbid });
+    const verifiedAt = new Date('2026-01-01T00:00:00Z');
+    const artist = await makeArtist({ name: 'Untouched', lastVerifiedAt: verifiedAt });
+    const merged = mergedFor(artist.spotifyId!, { musicbrainzId: mbid });
+
+    const err = await runArtistRefresh(artist.spotifyId!, merged, [], ['SPOTIFY']).catch(
+      (e: unknown) => e,
+    );
+
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as ConflictError).details).toEqual({ field: 'musicbrainzId' });
+    const row = await artistRow(artist.id);
+    expect(row.name).toBe('Untouched');
+    expect(row.musicbrainzId).toBeNull();
+    expect(row.lastVerifiedAt?.getTime()).toBe(verifiedAt.getTime());
   });
 });

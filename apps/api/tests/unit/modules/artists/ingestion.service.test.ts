@@ -3,7 +3,9 @@ import { logger } from '../../../../src/utils/logger';
 import {
   mergeSourceData,
   refreshExistingArtist,
+  RefreshNeedsExclusiveLock,
 } from '../../../../src/modules/artists/ingestion.service';
+import { NotFoundError } from '../../../../src/utils/errors';
 import { artists } from '../../../../src/db/schema/artists';
 import { createFakeTx, stepArg, updatesOf } from '../../../helpers/fake-db';
 import type { SpotifyArtistResult } from '../../../../src/integrations/spotify';
@@ -159,14 +161,14 @@ describe('refreshExistingArtist', () => {
     };
   }
 
-  it('locks the row FOR NO KEY UPDATE, then updates and replaces genres, with no advisory lock', async () => {
+  it('locks the row FOR UPDATE when asked, then updates and replaces genres, with no advisory lock', async () => {
     const merged = mergeSourceData(SPOTIFY, LASTFM, MUSICBRAINZ);
     const { tx, ops } = createFakeTx([[row()]]);
 
-    const result = await refreshExistingArtist(tx, 'sp-123', merged, ['g1'], ['SPOTIFY']);
+    const result = await refreshExistingArtist(tx, 'sp-123', merged, ['g1'], ['SPOTIFY'], 'update');
 
     expect(ops.map((o) => o.root)).toEqual(['select', 'update', 'delete', 'insert']);
-    expect(ops[0]?.steps.find((s) => s.name === 'for')?.args[0]).toBe('no key update');
+    expect(ops[0]?.steps.find((s) => s.name === 'for')?.args[0]).toBe('update');
     expect(ops.some((o) => o.root === 'execute')).toBe(false);
     expect(result).toMatchObject({ artistId: 'art-1', slug: 'old', isNew: false, genresLinked: 1 });
     expect(result.skippedLocked).toEqual([]);
@@ -176,7 +178,7 @@ describe('refreshExistingArtist', () => {
     const merged = mergeSourceData(SPOTIFY, LASTFM, MUSICBRAINZ);
     const { tx, ops } = createFakeTx([[row()]]);
 
-    await refreshExistingArtist(tx, 'sp-123', merged, [], ['SPOTIFY']);
+    await refreshExistingArtist(tx, 'sp-123', merged, [], ['SPOTIFY'], 'update');
 
     const set = stepArg(updatesOf(ops, artists)[0]!, 'set') as Record<string, unknown>;
     expect(Object.keys(set).sort()).toEqual(
@@ -203,7 +205,7 @@ describe('refreshExistingArtist', () => {
     const locked = row({ fieldProvenance: { name: 'ADMIN', bio: 'ADMIN', genres: 'ADMIN' } });
     const { tx, ops } = createFakeTx([[locked]]);
 
-    const result = await refreshExistingArtist(tx, 'sp-123', merged, ['g1'], ['SPOTIFY']);
+    const result = await refreshExistingArtist(tx, 'sp-123', merged, ['g1'], ['SPOTIFY'], 'update');
 
     const set = stepArg(updatesOf(ops, artists)[0]!, 'set') as Record<string, unknown>;
     expect(set).not.toHaveProperty('name');
@@ -233,13 +235,39 @@ describe('refreshExistingArtist', () => {
     expect(result.nullsPreserved?.sort()).toEqual(['bio', 'musicbrainzId']);
   });
 
-  it('throws when the row is gone by the time the lock is taken', async () => {
+  it('throws NotFoundError when the row is gone by the time the lock is taken', async () => {
     const merged = mergeSourceData(SPOTIFY, null, null);
-    const { tx } = createFakeTx([[]]);
+    const { tx, ops } = createFakeTx([[]]);
 
-    await expect(refreshExistingArtist(tx, 'sp-123', merged, [], ['SPOTIFY'])).rejects.toThrow(
-      /vanished/,
-    );
+    await expect(
+      refreshExistingArtist(tx, 'sp-123', merged, [], ['SPOTIFY']),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(ops).toHaveLength(1);
+  });
+
+  it('default mode with a changed musicbrainz id throws the sentinel after the select alone', async () => {
+    const merged = mergeSourceData(SPOTIFY, LASTFM, MUSICBRAINZ);
+    const { tx, ops } = createFakeTx([[row()]]);
+
+    await expect(
+      refreshExistingArtist(tx, 'sp-123', merged, ['g1'], ['SPOTIFY']),
+    ).rejects.toBeInstanceOf(RefreshNeedsExclusiveLock);
+
+    expect(ops.map((o) => o.root)).toEqual(['select']);
+    expect(ops[0]?.steps.find((s) => s.name === 'for')?.args[0]).toBe('no key update');
+  });
+
+  it('default mode with an unchanged musicbrainz id writes under NO KEY UPDATE without naming it in SET', async () => {
+    const merged = mergeSourceData(SPOTIFY, LASTFM, MUSICBRAINZ);
+    const { tx, ops } = createFakeTx([[row({ musicbrainzId: merged.musicbrainzId })]]);
+
+    await refreshExistingArtist(tx, 'sp-123', merged, [], ['SPOTIFY']);
+
+    expect(ops[0]?.steps.find((s) => s.name === 'for')?.args[0]).toBe('no key update');
+    const set = stepArg(updatesOf(ops, artists)[0]!, 'set') as Record<string, unknown>;
+    expect(set).not.toHaveProperty('musicbrainzId');
+    expect(set).not.toHaveProperty('slug');
+    expect(set).not.toHaveProperty('spotifyId');
   });
 
   it('never writes spotify_id, and warns with both values when the API echoed another id', async () => {
