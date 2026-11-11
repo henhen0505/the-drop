@@ -22,6 +22,7 @@ import { notificationRouter } from './modules/notifications/notification.router'
 import { adminEventRouter } from './modules/admin/admin-event.router';
 import { adminUserRouter } from './modules/admin/admin-user.router';
 import { submissionReviewRouter } from './modules/admin/submission-review.router';
+import { promoterApplicationReviewRouter } from './modules/admin/promoter-application-review.router';
 import { dedupRouter } from './modules/admin/dedup.router';
 import { syncRouter } from './modules/admin/sync.router';
 
@@ -63,6 +64,7 @@ export function createApp(): Express {
   app.use('/api/v1/admin/events', adminEventRouter);
   app.use('/api/v1/admin/users', adminUserRouter);
   app.use('/api/v1/admin/submissions', submissionReviewRouter);
+  app.use('/api/v1/admin/promoter-applications', promoterApplicationReviewRouter);
   app.use('/api/v1/admin/dedup', dedupRouter);
   // Mounted after the more specific /admin/* prefixes above so Express's registration-order matching
   // doesn't let this broader /admin prefix shadow them.

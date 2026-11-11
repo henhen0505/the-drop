@@ -9,6 +9,7 @@ import {
   SUBMISSION_STATUSES,
   NOTIFICATION_TYPES,
   DEDUP_MATCH_STATUSES,
+  PROMOTER_APPLICATION_STATUSES,
 } from '@the-drop/types';
 
 /**
@@ -25,3 +26,7 @@ export const vendorClassificationEnum = pgEnum('vendor_classification', VENDOR_C
 export const submissionStatusEnum = pgEnum('submission_status', SUBMISSION_STATUSES);
 export const notificationTypeEnum = pgEnum('notification_type', NOTIFICATION_TYPES);
 export const dedupMatchStatusEnum = pgEnum('dedup_match_status', DEDUP_MATCH_STATUSES);
+export const promoterApplicationStatusEnum = pgEnum(
+  'promoter_application_status',
+  PROMOTER_APPLICATION_STATUSES,
+);

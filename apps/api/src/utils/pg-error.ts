@@ -22,6 +22,23 @@ export function pgErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The violated constraint (or index) name of a Postgres error, found the same way as the code.
+ * Use it when one SQLSTATE can come from several constraints on the same statement.
+ */
+export function pgErrorConstraint(err: unknown): string | undefined {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) return undefined;
+    seen.add(current);
+    const { constraint, cause } = current as { constraint?: unknown; cause?: unknown };
+    if (typeof constraint === 'string' && constraint !== '') return constraint;
+    current = cause;
+  }
+  return undefined;
+}
+
 export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === '23505';
 }

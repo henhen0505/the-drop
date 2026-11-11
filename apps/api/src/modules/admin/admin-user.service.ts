@@ -7,12 +7,17 @@ import {
 } from '@the-drop/types';
 import { db } from '../../db/client';
 import { adminAuditLog } from '../../db/schema/admin';
+import { promoterApplications } from '../../db/schema/promoter-applications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
 import { isDeadlockDetected } from '../../utils/pg-error';
+import {
+  toPromoterApplicationView,
+  type PromoterApplicationView,
+} from '../promoters/promoter-application.service';
 import { getPromoterVetting, setUserRole } from '../users/role.service';
 import type { ListAdminUsersQuery, SetUserRoleBody } from './admin-user.validation';
 
@@ -41,6 +46,7 @@ export interface AdminUserDetail extends AdminUserListItem {
   submissions: { pending: number; approved: number; rejected: number; merged: number };
   promoterVetting: PromoterVetting | null;
   roleHistory: AdminUserRoleChange[];
+  latestPromoterApplication: PromoterApplicationView | null;
 }
 
 export interface ListAdminUsersResult {
@@ -198,7 +204,23 @@ export async function getAdminUser(userId: string): Promise<AdminUserDetail> {
     });
   }
 
-  return { ...item, authMethods, submissions, promoterVetting, roleHistory };
+  const [latestApplication] = await db
+    .select()
+    .from(promoterApplications)
+    .where(eq(promoterApplications.userId, userId))
+    .orderBy(desc(promoterApplications.createdAt), desc(promoterApplications.id))
+    .limit(1);
+
+  return {
+    ...item,
+    authMethods,
+    submissions,
+    promoterVetting,
+    roleHistory,
+    latestPromoterApplication: latestApplication
+      ? toPromoterApplicationView(latestApplication)
+      : null,
+  };
 }
 
 /**

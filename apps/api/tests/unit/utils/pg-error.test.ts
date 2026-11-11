@@ -1,6 +1,7 @@
 import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
+  pgErrorConstraint,
   isCheckViolation,
   isDeadlockDetected,
   isForeignKeyViolation,
@@ -91,5 +92,24 @@ describe('isCheckViolation', () => {
     expect(isCheckViolation(new DrizzleQueryError('q', [], withCode('23514')))).toBe(true);
     expect(isCheckViolation(withCode('23505'))).toBe(false);
     expect(isCheckViolation(new Error('check'))).toBe(false);
+  });
+});
+
+describe('pgErrorConstraint', () => {
+  const pg = Object.assign(new Error('dup'), { code: '23505', constraint: 'uq_x' });
+
+  it('reads a bare error and a DrizzleQueryError-wrapped one', () => {
+    expect(pgErrorConstraint(pg)).toBe('uq_x');
+    expect(pgErrorConstraint(new DrizzleQueryError('q', [], pg))).toBe('uq_x');
+  });
+
+  it('returns undefined for non-errors, a missing or non-string constraint, and cycles', () => {
+    expect(pgErrorConstraint(undefined)).toBeUndefined();
+    expect(pgErrorConstraint('uq_x')).toBeUndefined();
+    expect(pgErrorConstraint(new Error('boom'))).toBeUndefined();
+    expect(pgErrorConstraint(Object.assign(new Error('x'), { constraint: 5 }))).toBeUndefined();
+    const loop: { cause?: unknown } = {};
+    loop.cause = loop;
+    expect(pgErrorConstraint(loop)).toBeUndefined();
   });
 });

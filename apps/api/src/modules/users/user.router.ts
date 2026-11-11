@@ -2,6 +2,7 @@ import { Router } from 'express';
 import * as controller from './user.controller';
 import { validate } from '../../middleware/validate';
 import { requireAuth } from '../../middleware/auth';
+import { requireRole } from '../../middleware/require-role';
 import {
   updateProfileSchema,
   setGenrePreferencesSchema,
@@ -12,6 +13,8 @@ import * as stateController from '../events/user-event-state.controller';
 import { myRavesSchema } from '../events/user-event-state.validation';
 import * as submissionController from '../submissions/submission.controller';
 import { mySubmissionsSchema } from '../submissions/submission.validation';
+import * as promoterController from '../promoters/promoter-application.controller';
+import { createPromoterApplicationSchema } from '../promoters/promoter-application.validation';
 
 const router = Router();
 
@@ -41,6 +44,13 @@ router.get(
   '/me/submissions',
   validate(mySubmissionsSchema),
   submissionController.listMySubmissions,
+);
+router.get('/me/promoter', promoterController.getStatus);
+router.post(
+  '/me/promoter-application',
+  requireRole('USER'),
+  validate(createPromoterApplicationSchema),
+  promoterController.apply,
 );
 
 export { router as userRouter };

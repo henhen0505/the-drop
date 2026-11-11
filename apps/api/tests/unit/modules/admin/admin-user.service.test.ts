@@ -146,8 +146,44 @@ describe('getAdminUser', () => {
     expect(detail.authMethods).toEqual({ password: false, google: true });
     expect(detail.submissions).toEqual({ pending: 1, approved: 4, rejected: 0, merged: 0 });
     expect(detail.promoterVetting).toBeNull();
-    // user, submission counts, role history: no vetting query.
-    expect(ops).toHaveLength(3);
+    // user, submission counts, role history, latest application: no vetting query.
+    expect(ops).toHaveLength(4);
+  });
+
+  it('includes the latest promoter application as an applicant view, or null when there is none', async () => {
+    const row = {
+      id: 'app-1',
+      userId: TARGET,
+      organizationName: 'Warehouse Nights',
+      websiteUrl: 'https://w.example',
+      socialUrl: null,
+      message: null,
+      status: 'REJECTED',
+      reviewedBy: ADMIN,
+      reviewedAt: new Date('2026-11-02T00:00:00Z'),
+      reviewNotes: 'Add a website',
+      createdAt: new Date('2026-11-01T00:00:00Z'),
+      updatedAt: new Date('2026-11-02T00:00:00Z'),
+    };
+    const base = [[userRow({ passwordHash: 'x', googleId: null })], [], []];
+
+    const { ops } = installFakeDb(db as never, [...base, [row]]);
+    const detail = await getAdminUser(TARGET);
+    expect(detail.latestPromoterApplication).toEqual({
+      id: 'app-1',
+      organizationName: 'Warehouse Nights',
+      websiteUrl: 'https://w.example',
+      socialUrl: null,
+      message: null,
+      status: 'REJECTED',
+      reviewNotes: 'Add a website',
+      reviewedAt: row.reviewedAt,
+      createdAt: row.createdAt,
+    });
+    expect(whereOf(ops[3], dialect).params).toContain(TARGET);
+
+    installFakeDb(db as never, base);
+    expect((await getAdminUser(TARGET)).latestPromoterApplication).toBeNull();
   });
 
   it('includes vetting counted since the promotion for a PROMOTER', async () => {
@@ -237,11 +273,15 @@ describe('getAdminUser', () => {
 });
 
 describe('updateUserRole', () => {
-  /** setUserRole's queue (actor, target, update, audit insert), then getAdminUser's (user, counts, history). */
+  /**
+   * setUserRole's queue (actor, target, update, audit insert, pending-application lookup), then
+   * getAdminUser's (user, counts, history, latest application).
+   */
   function queue(actorRole: string, targetRole: string) {
     return [
       [{ role: actorRole }],
       [{ id: TARGET, role: targetRole }],
+      [],
       [],
       [],
       [userRow({ role: 'PROMOTER', passwordHash: 'x', googleId: null })],

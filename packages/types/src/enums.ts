@@ -53,6 +53,9 @@ export type VendorClassification = (typeof VENDOR_CLASSIFICATIONS)[number];
 export const SUBMISSION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'MERGED'] as const;
 export type SubmissionStatus = (typeof SUBMISSION_STATUSES)[number];
 
+export const PROMOTER_APPLICATION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
+export type PromoterApplicationStatus = (typeof PROMOTER_APPLICATION_STATUSES)[number];
+
 export const NOTIFICATION_TYPES = [
   'EVENT_TOMORROW',
   'EVENT_CANCELLED',

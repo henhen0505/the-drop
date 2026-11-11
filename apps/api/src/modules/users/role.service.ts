@@ -1,6 +1,7 @@
 import { and, count, eq, gte, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { PromoterVetting } from '@the-drop/types';
 import { config } from '../../config';
+import { promoterApplications } from '../../db/schema/promoter-applications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
 import type { DbTx } from '../../dedup/types';
@@ -13,6 +14,9 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../../utils/erro
  */
 export type AssignableRole = 'USER' | 'PROMOTER';
 
+/** Review note stored on a pending application that a direct grant closed. */
+export const DIRECT_GRANT_NOTE = 'Granted directly by an admin';
+
 export interface SetUserRoleContext {
   reason?: string;
   applicationId?: string;
@@ -21,12 +25,11 @@ export interface SetUserRoleContext {
 /**
  * The one code path that changes a user's role. Call it inside a transaction.
  *
- * Lock order for every path: the users row first, then (once promoter applications exist) the
- * promoter_applications row. The actor read is a plain read on purpose: it takes no row lock
- * itself. The audit insert's FK does take FOR KEY SHARE on the actor's users row, but that only
- * conflicts with FOR UPDATE on the actor's own row (a delete, or an email/google_id change), so no
- * cycle forms.
- * Callers that run this inside db.transaction map a 40P01 deadlock to 409 outside it.
+ * Lock order for every path: the users row first, then the promoter_applications row. The actor
+ * read is a plain read and takes no row lock. The audit insert's FK takes FOR KEY SHARE on the
+ * actor's users row, which conflicts with FOR UPDATE on that row, so a cycle is possible only when
+ * two admins act on each other at the same moment. That surfaces as a 40P01; callers that run this
+ * inside db.transaction map it to a retryable 409 outside it.
  */
 export async function setUserRole(
   tx: DbTx,
@@ -82,6 +85,47 @@ export async function setUserRole(
       applicationId: ctx.applicationId ?? null,
     },
   });
+
+  // A direct grant closes the user's PENDING application so the queue shows no stale item. When an
+  // application is being approved (ctx.applicationId) its review writes the outcome itself, with its
+  // own notes, so this must not touch it.
+  if (role === 'PROMOTER' && !ctx.applicationId) {
+    const [pending] = await tx
+      .select({
+        id: promoterApplications.id,
+        organizationName: promoterApplications.organizationName,
+      })
+      .from(promoterApplications)
+      .where(
+        and(eq(promoterApplications.userId, targetId), eq(promoterApplications.status, 'PENDING')),
+      )
+      .limit(1)
+      .for('update');
+    if (pending) {
+      await tx
+        .update(promoterApplications)
+        .set({
+          status: 'APPROVED',
+          reviewedBy: actorId,
+          reviewedAt: sql`now()`,
+          reviewNotes: DIRECT_GRANT_NOTE,
+        })
+        .where(eq(promoterApplications.id, pending.id));
+      // reviewed_by is SET NULL when the admin is deleted; the audit row keeps the actor.
+      await logAdminAction(tx, {
+        adminId: actorId,
+        action: 'promoter_application_approved',
+        targetType: 'promoter_application',
+        targetId: pending.id,
+        details: {
+          userId: targetId,
+          organizationName: pending.organizationName,
+          reviewNotes: DIRECT_GRANT_NOTE,
+          directGrant: true,
+        },
+      });
+    }
+  }
 
   return { changed: true };
 }

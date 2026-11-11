@@ -3,6 +3,7 @@ import type {
   DedupMatchStatus,
   EventStatus,
   NotificationType,
+  PromoterApplicationStatus,
   SourceType,
   SubmissionStatus,
   UserEventState,
@@ -630,15 +631,62 @@ export interface AdminUserRoleChange {
   changedAt: string;
 }
 
-// latestPromoterApplication and reports are added with the promoter-application and reports features.
+// reports is added with the listing-reports feature.
 export interface AdminUserDetail extends AdminUserListItem {
   authMethods: { password: boolean; google: boolean };
   submissions: { pending: number; approved: number; rejected: number; merged: number };
   promoterVetting: PromoterVetting | null; // null unless role is PROMOTER
   roleHistory: AdminUserRoleChange[]; // newest first, max 20
+  latestPromoterApplication: PromoterApplicationView | null;
 }
 
 export interface SetUserRoleInput {
   role: 'USER' | 'PROMOTER';
   reason?: string;
+}
+
+// --- Promoter applications (apps/api/src/modules/promoters/promoter-application.service.ts,
+// modules/admin/promoter-application-review.service.ts) ---
+export interface PromoterApplicationView {
+  id: string;
+  organizationName: string;
+  websiteUrl: string | null;
+  socialUrl: string | null;
+  message: string | null;
+  status: PromoterApplicationStatus;
+  reviewNotes: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminPromoterApplicationView extends PromoterApplicationView {
+  applicant: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: UserRole;
+    createdAt: string;
+    submissions: { approved: number; rejected: number };
+  };
+  reviewedBy: { id: string; displayName: string } | null;
+}
+
+export interface CreatePromoterApplicationInput {
+  organizationName: string;
+  websiteUrl?: string;
+  socialUrl?: string;
+  message?: string;
+}
+
+export interface ReviewPromoterApplicationInput {
+  status: 'APPROVED' | 'REJECTED';
+  reviewNotes?: string;
+}
+
+export interface PromoterStatus {
+  role: UserRole;
+  application: PromoterApplicationView | null;
+  vetting: PromoterVetting | null; // only when the DB role is PROMOTER
+  canApply: boolean;
+  reapplyAfter: string | null; // set while inside the post-rejection cooldown
 }

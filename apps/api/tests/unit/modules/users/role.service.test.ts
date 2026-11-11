@@ -7,8 +7,13 @@ vi.mock('../../../../src/config', () => ({
 
 import { config } from '../../../../src/config';
 import { adminAuditLog } from '../../../../src/db/schema/admin';
+import { promoterApplications } from '../../../../src/db/schema/promoter-applications';
 import { users } from '../../../../src/db/schema/users';
-import { getPromoterVetting, setUserRole } from '../../../../src/modules/users/role.service';
+import {
+  DIRECT_GRANT_NOTE,
+  getPromoterVetting,
+  setUserRole,
+} from '../../../../src/modules/users/role.service';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../../../src/utils/errors';
 import {
   createFakeTx,
@@ -148,18 +153,112 @@ describe('setUserRole', () => {
     });
   });
 
-  it('reads the actor first without a lock, then locks the target FOR UPDATE, then writes', async () => {
+  it('reads the actor first without a lock, then locks the target FOR UPDATE, then writes, then looks for a pending application', async () => {
     const { tx, ops } = fake('ADMIN', { id: TARGET, role: 'USER' });
 
     await setUserRole(tx, ADMIN, TARGET, 'PROMOTER', {});
 
-    expect(ops.map((op) => op.root)).toEqual(['select', 'select', 'update', 'insert']);
+    expect(ops.map((op) => op.root)).toEqual(['select', 'select', 'update', 'insert', 'select']);
     expect(tableOf(ops[0]!)).toBe(users);
     expect(ops[0]!.steps.some((s) => s.name === 'for')).toBe(false);
     expect(tableOf(ops[1]!)).toBe(users);
     expect(ops[1]!.steps.find((s) => s.name === 'for')?.args[0]).toBe('update');
     expect(whereOf(ops[1], dialect).params).toContain(TARGET);
     expect(whereOf(ops[0], dialect).params).toContain(ADMIN);
+  });
+});
+
+describe('setUserRole: closing a pending application on a direct grant', () => {
+  const forOf = (op: { steps: { name: string; args: unknown[] }[] }) =>
+    op.steps.find((s) => s.name === 'for')?.args[0];
+
+  it('locks the pending application after the user row, then marks it APPROVED with reviewed_at set', async () => {
+    const { tx, ops } = createFakeTx([
+      [{ role: 'ADMIN' }],
+      [{ id: TARGET, role: 'USER' }],
+      [],
+      [],
+      [{ id: 'app-1', organizationName: 'Warehouse Nights' }],
+    ]);
+
+    await setUserRole(tx, ADMIN, TARGET, 'PROMOTER', {});
+
+    expect(ops.map((op) => op.root)).toEqual([
+      'select',
+      'select',
+      'update',
+      'insert',
+      'select',
+      'update',
+      'insert',
+    ]);
+    const lock = ops[4]!;
+    expect(tableOf(lock)).toBe(promoterApplications);
+    expect(forOf(lock)).toBe('update');
+    const where = whereOf(lock, dialect);
+    expect(where.params).toContain(TARGET);
+    expect(where.params).toContain('PENDING');
+
+    const close = updatesOf(ops, promoterApplications);
+    expect(close).toHaveLength(1);
+    const set = stepArg(close[0]!, 'set') as Record<string, unknown>;
+    expect(set).toMatchObject({
+      status: 'APPROVED',
+      reviewedBy: ADMIN,
+      reviewNotes: DIRECT_GRANT_NOTE,
+    });
+    // The review CHECK needs reviewed_at for every non-PENDING row.
+    expect(set.reviewedAt).toBeDefined();
+    expect(whereOf(close[0], dialect).params).toContain('app-1');
+
+    const audits = insertsInto(ops, adminAuditLog).map((op) => stepArg(op, 'values'));
+    expect(audits).toHaveLength(2);
+    expect(audits[1]).toEqual({
+      adminId: ADMIN,
+      action: 'promoter_application_approved',
+      targetType: 'promoter_application',
+      targetId: 'app-1',
+      details: {
+        userId: TARGET,
+        organizationName: 'Warehouse Nights',
+        reviewNotes: DIRECT_GRANT_NOTE,
+        directGrant: true,
+      },
+    });
+  });
+
+  it('does nothing extra when the user has no pending application', async () => {
+    const { tx, ops } = fake('ADMIN', { id: TARGET, role: 'USER' });
+
+    await setUserRole(tx, ADMIN, TARGET, 'PROMOTER', {});
+
+    expect(updatesOf(ops, promoterApplications)).toHaveLength(0);
+    expect(ops.filter((op) => tableOf(op) === promoterApplications)).toHaveLength(1);
+  });
+
+  it('is skipped on the review path: with an applicationId it never reads or writes applications', async () => {
+    const { tx, ops } = createFakeTx([
+      [{ role: 'ADMIN' }],
+      [{ id: TARGET, role: 'USER' }],
+      [],
+      [],
+      [{ id: 'app-1' }],
+    ]);
+
+    await setUserRole(tx, ADMIN, TARGET, 'PROMOTER', { applicationId: 'app-1' });
+
+    expect(ops.filter((op) => tableOf(op) === promoterApplications)).toHaveLength(0);
+    expect(ops.map((op) => op.root)).toEqual(['select', 'select', 'update', 'insert']);
+  });
+
+  it('is skipped for a demotion and for an idempotent no-op grant', async () => {
+    const demote = fake('ADMIN', { id: TARGET, role: 'PROMOTER' });
+    await setUserRole(demote.tx, ADMIN, TARGET, 'USER', {});
+    expect(demote.ops.filter((op) => tableOf(op) === promoterApplications)).toHaveLength(0);
+
+    const noop = fake('ADMIN', { id: TARGET, role: 'PROMOTER' });
+    await setUserRole(noop.tx, ADMIN, TARGET, 'PROMOTER', {});
+    expect(noop.ops.filter((op) => tableOf(op) === promoterApplications)).toHaveLength(0);
   });
 });
 
