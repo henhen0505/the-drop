@@ -36,7 +36,7 @@ function isCastableTimestamp(value: string): boolean {
  * The updatedAt of the snapshot the admin edited, kept as text: the service compares it with the
  * row's microsecond timestamp in SQL, which a JS Date cannot represent.
  */
-const expectedUpdatedAt = z
+export const expectedUpdatedAt = z
   .string()
   .datetime({ offset: true })
   .refine(

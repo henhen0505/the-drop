@@ -354,3 +354,97 @@ describe('resolveVenue -- geo fill, create and counters', () => {
     expect(takeGeoCounters().tmRecordsMissingGeo).toBe(1);
   });
 });
+
+describe('sync write set on venues', () => {
+  // What a sync may write to a venue row. Anything else would let a sync overwrite a curated field.
+  const ALLOWED = new Set([
+    'ticketmasterId',
+    'seatgeekId',
+    'timezone',
+    'latitude',
+    'longitude',
+    'fieldProvenance',
+    'updatedAt',
+  ]);
+  const geo = { venueTimezone: 'America/Chicago', venueLatitude: 41.88, venueLongitude: -87.63 };
+  const both = { venueTicketmasterId: 'tm-9', venueSeatgeekId: 'sg-9', ...geo };
+  const reusable = {
+    id: 'v-1',
+    name: 'The Brooklyn Mirage',
+    ticketmasterId: null,
+    seatgeekId: null,
+  };
+
+  beforeEach(() => {
+    takeGeoCounters();
+  });
+
+  function venueSets(ops: ReturnType<typeof createFakeTx>['ops']) {
+    return updatesOf(ops, venues).map((op) => ({
+      op,
+      set: stepArg(op, 'set') as Record<string, unknown>,
+    }));
+  }
+
+  it('writes only allowed keys on the Ticketmaster ID hit, SeatGeek ID hit and fuzzy reuse paths', async () => {
+    const tmHit = createFakeTx([[{ id: 'v-1' }], [{ id: 'v-1' }], [], [{ id: 'v-1' }]]);
+    await resolveVenue(tmHit.tx, incomingEvent({ ...both }), 'TICKETMASTER');
+
+    const sgHit = createFakeTx([[{ id: 'v-1' }], [{ id: 'v-1' }], [], [{ id: 'v-1' }]]);
+    await resolveVenue(sgHit.tx, incomingEvent({ ...both, venueTicketmasterId: null }), 'SEATGEEK');
+
+    const reuse = createFakeTx([[], [], [reusable], [], [{ id: 'v-1' }], [], [{ id: 'v-1' }]]);
+    await resolveVenue(reuse.tx, incomingEvent({ ...both }), 'TICKETMASTER');
+
+    for (const run of [tmHit, sgHit, reuse]) {
+      expect(venueSets(run.ops).length).toBeGreaterThan(0);
+    }
+    for (const { set } of [tmHit, sgHit, reuse].flatMap((run) => venueSets(run.ops))) {
+      for (const key of Object.keys(set)) expect(ALLOWED.has(key)).toBe(true);
+    }
+  });
+
+  it('never writes name, slug, city, address or any other curated column', async () => {
+    const reuse = createFakeTx([[], [], [reusable], [], [{ id: 'v-1' }], [], [{ id: 'v-1' }]]);
+    await resolveVenue(reuse.tx, incomingEvent({ ...both }), 'TICKETMASTER');
+
+    const keys = venueSets(reuse.ops).flatMap(({ set }) => Object.keys(set));
+    expect(keys.length).toBeGreaterThan(0);
+    for (const curated of ['name', 'slug', 'city', 'state', 'country', 'address', 'capacity']) {
+      expect(keys).not.toContain(curated);
+    }
+  });
+
+  it('guards every timezone and coordinate write against an ADMIN stamp in the WHERE', async () => {
+    const { tx, ops } = createFakeTx([[{ id: 'v-1' }], [], [{ id: 'v-1' }]]);
+    await fillVenueGeo(tx, 'v-1', geo, 'TICKETMASTER');
+
+    const writes = venueSets(ops).filter(
+      ({ set }) => 'timezone' in set || 'latitude' in set || 'longitude' in set,
+    );
+    expect(writes).toHaveLength(2);
+    for (const { op, set } of writes) {
+      const where = whereOf(op, dialect).sql;
+      expect(where).toContain(`<> 'ADMIN'`);
+      expect(where).toContain('is distinct from');
+      if ('timezone' in set) expect(where).toContain(`->> 'timezone'`);
+      if ('latitude' in set) {
+        expect(where).toContain(`->> 'latitude'`);
+        expect(where).toContain(`->> 'longitude'`);
+      }
+    }
+  });
+
+  it('backfills a provider ID only into a column that is currently null', async () => {
+    const taken = createFakeTx([
+      [],
+      [],
+      [{ ...reusable, ticketmasterId: 'tm-old', seatgeekId: 'sg-old' }],
+    ]);
+    await resolveVenue(taken.tx, incomingEvent({ ...both }), 'TICKETMASTER');
+
+    const keys = venueSets(taken.ops).flatMap(({ set }) => Object.keys(set));
+    expect(keys).not.toContain('ticketmasterId');
+    expect(keys).not.toContain('seatgeekId');
+  });
+});

@@ -806,3 +806,131 @@ export interface UpdateAdminArtistInput {
   unlockFields?: LockableArtistField[];
   confirmDuplicateName?: boolean;
 }
+
+// --- Admin venues (apps/api/src/modules/admin/admin-venue.*) ---
+
+/** Venue fields an admin edit stamps ADMIN in `field_provenance`. */
+export type AdminVenueField =
+  | 'name'
+  | 'slug'
+  | 'address'
+  | 'city'
+  | 'state'
+  | 'country'
+  | 'postalCode'
+  | 'latitude'
+  | 'longitude'
+  | 'timezone'
+  | 'capacity'
+  | 'venueType'
+  | 'imageUrl'
+  | 'typicalAgeRestriction'
+  | 'typicalBagPolicy';
+
+/** `details` of a 409 when a venue slug is already on another venue. */
+export interface VenueSlugConflictDetails {
+  field: 'slug';
+  /** The venue that holds the slug. Absent when the clash was found by the database at write time. */
+  venueId?: string;
+}
+
+/** `details` of the 409 that blocks deleting a venue that events or submissions still point at. */
+export interface VenueReferencedConflictDetails {
+  eventCount: number;
+  submissionCount: number;
+}
+
+export interface AdminVenueListItem {
+  id: string;
+  name: string;
+  slug: string;
+  city: string;
+  state: string | null;
+  country: string;
+  ticketmasterId: string | null;
+  seatgeekId: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  timezone: string | null;
+  primarySource: SourceType;
+  confidence: ConfidenceLevel;
+  eventCount: number;
+  lockedFields: AdminVenueField[];
+  /** Full microsecond precision; send it back unchanged as `expectedUpdatedAt`. */
+  updatedAt: string;
+}
+
+export interface AdminVenueDetail {
+  id: string;
+  name: string;
+  slug: string;
+  address: string | null;
+  city: string;
+  state: string | null;
+  country: string;
+  postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  timezone: string | null;
+  capacity: number | null;
+  venueType: string | null;
+  imageUrl: string | null;
+  typicalAgeRestriction: string | null;
+  typicalBagPolicy: string | null;
+  ticketmasterId: string | null;
+  seatgeekId: string | null;
+  primarySource: SourceType;
+  sourceUrl: string | null;
+  confidence: ConfidenceLevel;
+  fieldProvenance: Record<string, SourceType>;
+  lockedFields: AdminVenueField[];
+  eventCount: number;
+  upcomingEventCount: number;
+  submissionCount: number;
+  lastVerifiedAt: string | null;
+  createdAt: string;
+  /** Full microsecond precision; send it back unchanged as `expectedUpdatedAt`. */
+  updatedAt: string;
+}
+
+/** Latitude and longitude are sent together or not at all. */
+export interface CreateAdminVenueInput {
+  name: string;
+  slug?: string;
+  address?: string;
+  city: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  latitude?: number;
+  longitude?: number;
+  timezone?: string;
+  capacity?: number;
+  venueType?: string;
+  imageUrl?: string;
+  typicalAgeRestriction?: string;
+  typicalBagPolicy?: string;
+  confirmDuplicate?: boolean;
+}
+
+/** Ticketmaster and SeatGeek ids are not accepted; the schema rejects them. */
+export interface UpdateAdminVenueInput {
+  /** The `updatedAt` of the snapshot the edit was made against; a mismatch is a 409 STALE. */
+  expectedUpdatedAt: string;
+  name?: string;
+  slug?: string;
+  address?: string | null;
+  city?: string;
+  state?: string | null;
+  country?: string;
+  postalCode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  timezone?: string | null;
+  capacity?: number | null;
+  venueType?: string | null;
+  imageUrl?: string | null;
+  typicalAgeRestriction?: string | null;
+  typicalBagPolicy?: string | null;
+  confirmDuplicate?: boolean;
+}
