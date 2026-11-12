@@ -3,6 +3,7 @@ import styles from './AdminSidebar.module.css';
 
 const NAV_LINKS = [
   { to: '/admin/events', label: 'Events' },
+  { to: '/admin/artists', label: 'Artists' },
   { to: '/admin/submissions', label: 'Submissions' },
   { to: '/admin/users', label: 'Users' },
   { to: '/admin/promoter-applications', label: 'Promoter Applications' },

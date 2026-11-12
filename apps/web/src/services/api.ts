@@ -24,11 +24,23 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** The server's "another change is in progress; retry" 409 (a deadlock): no details, and a message that
+ * says to retry. Other detail-less 409s (e.g. "already following") are not retryable. */
+export function isRetryableConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiRequestError &&
+    error.status === 409 &&
+    (error.details === undefined || error.details === null) &&
+    /retry/i.test(error.message)
+  );
+}
+
 function isApiErrorBody(data: unknown): data is ApiError {
   return typeof data === 'object' && data !== null && 'error' in data;
 }
 
-function toApiRequestError(error: unknown): unknown {
+/** Rebuilds the envelope error the api.* helpers throw, for callers that use apiClient directly (204s). */
+export function toApiRequestError(error: unknown): unknown {
   if (axios.isAxiosError(error) && isApiErrorBody(error.response?.data)) {
     return new ApiRequestError(error.response!.data as ApiError, error.response!.status);
   }

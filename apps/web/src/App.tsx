@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { PageLayout } from './components/layout/PageLayout';
 import { AdminRoute, ProtectedRoute } from './hooks/useAuth';
+import AdminArtistForm from './pages/admin/AdminArtistForm';
+import AdminArtists from './pages/admin/AdminArtists';
 import AdminDedupReview from './pages/admin/AdminDedupReview';
 import AdminEventForm from './pages/admin/AdminEventForm';
 import AdminEvents from './pages/admin/AdminEvents';
@@ -90,6 +92,9 @@ function App() {
         <Route path="events" element={<AdminEvents />} />
         <Route path="events/new" element={<AdminEventForm />} />
         <Route path="events/:id/edit" element={<AdminEventForm />} />
+        <Route path="artists" element={<AdminArtists />} />
+        <Route path="artists/new" element={<AdminArtistForm />} />
+        <Route path="artists/:id/edit" element={<AdminArtistForm />} />
         <Route path="submissions" element={<AdminSubmissions />} />
         <Route path="users" element={<AdminUsers />} />
         <Route path="users/:id" element={<AdminUserDetail />} />

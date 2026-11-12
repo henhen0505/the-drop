@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useArtistFollow } from '../../hooks/useArtistFollow';
+import { isRetryableConflict } from '../../services/api';
 import styles from './FollowButton.module.css';
 
 interface FollowButtonProps {
@@ -13,7 +14,7 @@ interface FollowButtonProps {
 export function FollowButton({ artistId, slug, isFollowed, followerCount }: FollowButtonProps) {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
-  const { follow, unfollow, isPending, isError } = useArtistFollow(artistId, slug);
+  const { follow, unfollow, isPending, isError, error } = useArtistFollow(artistId, slug);
 
   function handleClick() {
     if (!isAuthenticated) {
@@ -41,7 +42,13 @@ export function FollowButton({ artistId, slug, isFollowed, followerCount }: Foll
       <span className={styles.count}>
         {followerCount} {followerCount === 1 ? 'follower' : 'followers'}
       </span>
-      {isError && <p className={styles.error}>Couldn&apos;t save. Try again.</p>}
+      {isError && (
+        <p className={styles.error}>
+          {isRetryableConflict(error)
+            ? 'Busy right now. Try again in a moment.'
+            : "Couldn't save. Try again."}
+        </p>
+      )}
     </div>
   );
 }
