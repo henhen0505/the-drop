@@ -24,10 +24,12 @@ import { eventArtists, eventGenres, events } from '../../db/schema/events';
 import { genres } from '../../db/schema/genres';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { venues } from '../../db/schema/venues';
+import { acquireDedupLock } from '../../dedup/lock';
 import { generateEventSlug } from '../../dedup/merger';
 import type { DbTx } from '../../dedup/types';
 import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
+import { isDeadlockDetected, isForeignKeyViolation, pgErrorConstraint } from '../../utils/pg-error';
 import {
   fetchArtistsForEvents,
   fetchGenresForEvents,
@@ -303,7 +305,7 @@ export async function getAdminEvent(eventId: string): Promise<AdminEventDetail> 
  * so callers can derive an event's timezone from it.
  */
 async function assertReferencesExist(
-  tx: DbTx,
+  tx: Pick<DbTx, 'select'>,
   refs: { venueId?: string | null; artistIds?: string[]; genreIds?: string[] },
 ): Promise<string | null | undefined> {
   let venueTimezone: string | null | undefined;
@@ -343,6 +345,36 @@ async function assertReferencesExist(
   return venueTimezone;
 }
 
+type References = Parameters<typeof assertReferencesExist>[1];
+
+const LATE_FK_REFS: Record<string, (refs: References) => References> = {
+  events_venue_id_venues_id_fk: (refs) => ({ venueId: refs.venueId }),
+  event_artists_artist_id_artists_id_fk: (refs) => ({ artistIds: refs.artistIds }),
+  event_genres_genre_id_genres_id_fk: (refs) => ({ genreIds: refs.genreIds }),
+};
+
+/**
+ * A venue, artist or genre deleted between the existence check and the write fails the FK. Runs outside the
+ * rolled-back transaction: re-runs the check for that reference so the caller gets the exact 400 the check
+ * gives (same message, field and missing IDs). A deadlock victim is a retryable 409.
+ */
+async function mapEventWriteError(err: unknown, refs: References): Promise<unknown> {
+  if (isDeadlockDetected(err)) {
+    return new ConflictError('Another change was in progress; retry');
+  }
+  if (isForeignKeyViolation(err)) {
+    const only = LATE_FK_REFS[pgErrorConstraint(err) ?? ''];
+    if (only) {
+      try {
+        await assertReferencesExist(db, only(refs));
+      } catch (check) {
+        return check;
+      }
+    }
+  }
+  return err;
+}
+
 /** The first artist listed is the headliner; list order is the billing order. */
 async function replaceArtists(tx: DbTx, eventId: string, artistIds: string[]): Promise<void> {
   await tx.delete(eventArtists).where(eq(eventArtists.eventId, eventId));
@@ -370,12 +402,27 @@ export async function createAdminEvent(
   adminId: string,
   input: CreateAdminEventInput,
 ): Promise<AdminEventDetail> {
-  const eventId = await db.transaction(async (tx) => {
-    const venueTimezone = await assertReferencesExist(tx, {
-      venueId: input.venueId,
-      artistIds: input.artistIds,
-      genreIds: input.genreIds,
-    });
+  const refs: References = {
+    venueId: input.venueId,
+    artistIds: input.artistIds,
+    genreIds: input.genreIds,
+  };
+  let eventId: string;
+  try {
+    eventId = await insertAdminEvent(adminId, input, refs);
+  } catch (err) {
+    throw await mapEventWriteError(err, refs);
+  }
+  return getAdminEvent(eventId);
+}
+
+async function insertAdminEvent(
+  adminId: string,
+  input: CreateAdminEventInput,
+  refs: References,
+): Promise<string> {
+  return db.transaction(async (tx) => {
+    const venueTimezone = await assertReferencesExist(tx, refs);
 
     const provenance: Record<string, string> = { title: 'ADMIN', startsAt: 'ADMIN' };
     // An explicit timezone is admin-owned. Otherwise copy the venue's current one, unstamped; with neither,
@@ -429,8 +476,6 @@ export async function createAdminEvent(
     });
     return created.id;
   });
-
-  return getAdminEvent(eventId);
 }
 
 function comparable(value: unknown): unknown {
@@ -446,7 +491,27 @@ export async function updateAdminEvent(
   eventId: string,
   input: UpdateAdminEventInput,
 ): Promise<AdminEventDetail> {
+  try {
+    await applyAdminEventUpdate(adminId, eventId, input);
+  } catch (err) {
+    throw await mapEventWriteError(err, {
+      venueId: input.venueId,
+      artistIds: input.artistIds,
+      genreIds: input.genreIds,
+    });
+  }
+  return getAdminEvent(eventId);
+}
+
+async function applyAdminEventUpdate(
+  adminId: string,
+  eventId: string,
+  input: UpdateAdminEventInput,
+): Promise<void> {
   await db.transaction(async (tx) => {
+    // Naming a venue means the FK check will KEY SHARE it, and the venue-timezone sync and the venue
+    // admin writes hold the dedup lock while they lock venue rows. Dedup lock first, before any row lock.
+    if (input.venueId !== undefined) await acquireDedupLock(tx);
     // The lock makes the STALE check and the write one step: a sync can't commit between them.
     const [existing] = await tx
       .select()
@@ -552,8 +617,6 @@ export async function updateAdminEvent(
       },
     });
   });
-
-  return getAdminEvent(eventId);
 }
 
 /**

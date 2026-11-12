@@ -4,10 +4,12 @@ import { db } from '../../db/client';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
 import { venues } from '../../db/schema/venues';
+import { acquireDedupLock } from '../../dedup/lock';
 import type { DbTx } from '../../dedup/types';
 import { ConflictError, UnauthorizedError, ValidationError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
+import { isDeadlockDetected, isForeignKeyViolation, pgErrorConstraint } from '../../utils/pg-error';
 import { getPromoterVetting } from '../users/role.service';
 import { convertSubmission } from './submission-conversion';
 import { toSubmissionView, type SubmissionRow, type SubmissionView } from './submission-view';
@@ -58,7 +60,34 @@ async function tryAutoPublish(tx: DbTx, submission: SubmissionRow): Promise<bool
   }
 }
 
+const VENUE_FK = 'community_submissions_venue_id_venues_id_fk';
+
+/**
+ * Both errors have already rolled the transaction back, so this runs outside it. A venue deleted
+ * between the check and the insert gets the same 400 as the check; a deadlock victim is retryable.
+ */
+function mapCreateError(err: unknown): unknown {
+  if (isForeignKeyViolation(err) && pgErrorConstraint(err) === VENUE_FK) {
+    return new ValidationError('Venue not found', { field: 'venueId' });
+  }
+  if (isDeadlockDetected(err)) {
+    return new ConflictError('Another change was in progress; retry');
+  }
+  return err;
+}
+
 export async function createSubmission(
+  userId: string,
+  input: CreateSubmissionInput,
+): Promise<CreateSubmissionResult> {
+  try {
+    return await insertSubmission(userId, input);
+  } catch (err) {
+    throw mapCreateError(err);
+  }
+}
+
+async function insertSubmission(
   userId: string,
   input: CreateSubmissionInput,
 ): Promise<CreateSubmissionResult> {
@@ -69,10 +98,10 @@ export async function createSubmission(
     // check takes a weaker lock on the same row; taking the stronger one first avoids a lock upgrade
     // while a role change is queued.
     //
-    // Dedup-lock invariant: this transaction holds users FOR SHARE and may then wait on the dedup
-    // advisory lock inside convertSubmission. Code that holds the dedup lock must therefore never take
-    // a users-row lock stronger than FOR KEY SHARE (FK checks from audit rows and reviewed_by columns
-    // take exactly that and are fine), or a cycle closes. The role-change path never takes the dedup lock.
+    // Lock order: the dedup lock comes before any row lock, including an FK's KEY SHARE. The one
+    // exception is this users FOR SHARE: code that holds the dedup lock never takes a users-row lock
+    // stronger than FOR KEY SHARE (FK checks from audit rows and reviewed_by columns take exactly that
+    // and are fine), and the role-change path never takes the dedup lock, so no cycle closes.
     const [account] = await tx
       .select({ role: users.role, roleChangedAt: users.roleChangedAt })
       .from(users)
@@ -81,6 +110,15 @@ export async function createSubmission(
       .for('share');
     // Same as requireCurrentRole: a valid token for a deleted account is a 401, not a 500 or a PENDING row.
     if (!account) throw new UnauthorizedError('Account no longer exists');
+
+    // Decided before the insert so the dedup lock is taken before the insert's FK KEY SHARE on the
+    // venue; otherwise a dedup-lock holder that needs FOR UPDATE on that venue deadlocks with us.
+    // Vetting counts only reviewed APPROVED/MERGED rows, so the new PENDING row can't change it.
+    // The lock is re-entrant: the acquire inside conversion is then a no-wait.
+    const autoPublish =
+      account.role === 'PROMOTER' &&
+      (await getPromoterVetting(tx, { userId, roleChangedAt: account.roleChangedAt })).vetted;
+    if (autoPublish) await acquireDedupLock(tx);
 
     if (input.venueId) {
       const [venue] = await tx
@@ -129,13 +167,8 @@ export async function createSubmission(
       throw new Error('Failed to create submission');
     }
 
-    if (
-      account.role === 'PROMOTER' &&
-      (await getPromoterVetting(tx, { userId, roleChangedAt: account.roleChangedAt })).vetted
-    ) {
-      if (await tryAutoPublish(tx, row)) {
-        return { id: row.id, status: 'APPROVED', createdAt: row.createdAt };
-      }
+    if (autoPublish && (await tryAutoPublish(tx, row))) {
+      return { id: row.id, status: 'APPROVED', createdAt: row.createdAt };
     }
 
     return { id: row.id, status: row.status, createdAt: row.createdAt };

@@ -8,9 +8,10 @@ import { events } from '../../src/db/schema/events';
 import { eventSources, incomingEvents } from '../../src/db/schema/event-sources';
 import { communitySubmissions } from '../../src/db/schema/submissions';
 import { users } from '../../src/db/schema/users';
+import { venues } from '../../src/db/schema/venues';
 import { setUserRole } from '../../src/modules/users/role.service';
 import { createSubmission } from '../../src/modules/submissions/submission.service';
-import { UnauthorizedError } from '../../src/utils/errors';
+import { UnauthorizedError, ValidationError } from '../../src/utils/errors';
 import { pgErrorCode } from '../../src/utils/pg-error';
 
 // Real Postgres, migrations applied (see vitest.realdb.config.ts). createSubmission's users FOR SHARE read,
@@ -23,6 +24,7 @@ const DEDUP_LOCK_KEY = 7_331_001;
 const THRESHOLD = config.submissions.promoterAutoPublishAfter;
 
 const userIds: string[] = [];
+const venueIds: string[] = [];
 
 beforeAll(() => {
   if (THRESHOLD < 1) throw new Error('these tests need PROMOTER_AUTO_PUBLISH_AFTER >= 1');
@@ -45,6 +47,26 @@ async function makeUser(
   if (!row) throw new Error('user insert returned no row');
   userIds.push(row.id);
   return row.id;
+}
+
+async function makeVenue(): Promise<string> {
+  const tag = randomUUID();
+  const [row] = await db
+    .insert(venues)
+    .values({ name: `Realdb Venue ${tag}`, slug: `realdb-sa-${tag}`, city: `Realdb City ${tag}` })
+    .returning({ id: venues.id });
+  if (!row) throw new Error('venue insert returned no row');
+  venueIds.push(row.id);
+  return row.id;
+}
+
+function submitAt(userId: string, venueId: string) {
+  return createSubmission(userId, {
+    eventTitle: `realdb-rave-${randomUUID()}`,
+    eventStartsAt: new Date('2030-06-01T02:00:00Z'),
+    venueId,
+    artistNames: [],
+  });
 }
 
 /** Admin-approved history rows, created at the given time. */
@@ -110,7 +132,8 @@ async function waitForWaiter(
 
 afterEach(async () => {
   const ids = userIds.splice(0);
-  if (ids.length === 0) return;
+  const venueIdList = venueIds.splice(0);
+  if (ids.length === 0 && venueIdList.length === 0) return;
   const subs = (
     await db
       .select({ id: communitySubmissions.id })
@@ -138,6 +161,7 @@ afterEach(async () => {
     .delete(adminAuditLog)
     .where(or(inArray(adminAuditLog.adminId, ids), inArray(adminAuditLog.targetId, ids)));
   await db.delete(communitySubmissions).where(inArray(communitySubmissions.submitterId, ids));
+  if (venueIdList.length > 0) await db.delete(venues).where(inArray(venues.id, venueIdList));
   await db.delete(users).where(inArray(users.id, ids));
 });
 
@@ -204,8 +228,8 @@ describe('createSubmission against real Postgres', () => {
   });
 
   // Cases "linearizable role change" and "no deadlock while waiting on the dedup lock" share one setup, so
-  // they are one test: a second connection holds the dedup advisory lock, which parks createSubmission in
-  // convertSubmission after it has already taken users FOR SHARE.
+  // they are one test: a second connection holds the dedup advisory lock, which parks a vetted
+  // createSubmission at its own lock acquire, after it has taken users FOR SHARE and before the insert.
   it('a role change queues behind a parked submission and lands after it, with no 40P01', async () => {
     const admin = await makeUser('ADMIN');
     const promoter = await makeUser('PROMOTER', { roleChangedAt: daysAgo(30) });
@@ -225,7 +249,7 @@ describe('createSubmission against real Postgres', () => {
 
       submission = submit(promoter);
       submission.catch(() => undefined);
-      // Parked on the dedup lock, so the FOR SHARE read and the insert are already behind it.
+      // Parked on the dedup lock with users FOR SHARE already held; the insert has not run yet.
       const submissionPid = await waitForWaiter(holderPid, 'the submission', [submission]);
 
       // The demotion must queue behind the submission's users FOR SHARE.
@@ -307,6 +331,86 @@ describe('createSubmission against real Postgres', () => {
     } finally {
       release();
       await demotion.catch(() => undefined);
+      await submission?.catch(() => undefined);
+    }
+  });
+
+  // A dedup-lock holder that needs FOR UPDATE on the venue must not deadlock with a vetted submission
+  // parked on the lock: the submission takes the lock before its insert, so it holds no venue row lock.
+  it('a vetted submission on a venue parks without a venue lock, so a lock holder can update the venue', async () => {
+    const admin = await makeUser('ADMIN');
+    const promoter = await makeUser('PROMOTER', { roleChangedAt: daysAgo(30) });
+    await seedApproved(promoter, admin, daysAgo(10), THRESHOLD);
+    const venueId = await makeVenue();
+    const tmId = `realdb-tm-${randomUUID()}`;
+
+    const holder = await pool.connect();
+    let broken = false;
+    let submission: ReturnType<typeof submitAt> | undefined;
+    try {
+      await holder.query('begin');
+      await holder.query('select pg_advisory_xact_lock($1)', [DEDUP_LOCK_KEY]);
+      await holder.query(`set local lock_timeout = '500ms'`); // 55P03 instead of a hang if the submission holds the venue
+      const holderPid = Number(
+        ((await holder.query('select pg_backend_pid() as pid')).rows[0] as { pid: number }).pid,
+      );
+
+      submission = submitAt(promoter, venueId);
+      submission.catch(() => undefined);
+      await waitForWaiter(holderPid, 'the submission', [submission]);
+
+      await holder.query('select id from venues where id = $1 for update', [venueId]);
+      await holder.query('update venues set ticketmaster_id = $1 where id = $2', [tmId, venueId]);
+      await holder.query('commit');
+
+      expect((await submission).status).toBe('APPROVED');
+      const [venue] = await db.select().from(venues).where(eq(venues.id, venueId));
+      expect(venue?.ticketmasterId).toBe(tmId);
+    } catch (err) {
+      broken = true;
+      throw err;
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release(broken ? true : undefined);
+      await submission?.catch(() => undefined);
+    }
+  });
+
+  it('a venue deleted after the existence check gives the same 400 as the check, and writes nothing', async () => {
+    const user = await makeUser('USER');
+    const venueId = await makeVenue();
+
+    const deleter = await pool.connect();
+    let broken = false;
+    let submission: ReturnType<typeof submitAt> | undefined;
+    try {
+      await deleter.query('begin');
+      await deleter.query(`set local lock_timeout = '8s'`); // hang guard
+      await deleter.query('delete from venues where id = $1', [venueId]);
+      const deleterPid = Number(
+        ((await deleter.query('select pg_backend_pid() as pid')).rows[0] as { pid: number }).pid,
+      );
+
+      // The check still sees the venue (uncommitted delete); the insert's FK check queues on it.
+      submission = submitAt(user, venueId);
+      submission.catch(() => undefined);
+      await waitForWaiter(deleterPid, 'the submission', [submission]);
+      await deleter.query('commit');
+
+      const err = await submission.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).details).toEqual({ field: 'venueId' });
+      const rows = await db
+        .select({ id: communitySubmissions.id })
+        .from(communitySubmissions)
+        .where(eq(communitySubmissions.submitterId, user));
+      expect(rows).toHaveLength(0);
+    } catch (err) {
+      broken = true;
+      throw err;
+    } finally {
+      await deleter.query('rollback').catch(() => undefined);
+      deleter.release(broken ? true : undefined);
       await submission?.catch(() => undefined);
     }
   });

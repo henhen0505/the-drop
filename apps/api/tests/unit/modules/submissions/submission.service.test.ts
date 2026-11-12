@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 vi.mock('../../../../src/db/client', () => ({
@@ -157,6 +158,101 @@ describe('createSubmission', () => {
     await expect(createSubmission(USER, input())).resolves.toMatchObject({ status: 'PENDING' });
   });
 
+  describe('dedup lock order', () => {
+    const isLock = (op: RecordedOp) => op.root === 'execute';
+    const isInsert = (op: RecordedOp) => op.root === 'insert';
+
+    it('a vetted promoter takes the dedup lock before the insert', async () => {
+      vi.mocked(convertSubmission).mockResolvedValue({} as never);
+      useDb([
+        acct('PROMOTER'),
+        [{ reviewed: 3 }],
+        [],
+        [{ id: VENUE_ID }],
+        [{ total: 0 }],
+        [row({ submitterId: PROMOTER, venueId: VENUE_ID })],
+        [],
+      ]);
+
+      await createSubmission(PROMOTER, input({ venueId: VENUE_ID, venueNameRaw: undefined }));
+
+      expect(ops.filter(isLock)).toHaveLength(1);
+      expect(ops.findIndex(isLock)).toBeLessThan(ops.findIndex(isInsert));
+      expect(ops.findIndex(isLock)).toBeLessThan(
+        ops.findIndex(
+          (op) =>
+            op.root === 'select' && tableOf(op) !== users && tableOf(op) !== communitySubmissions,
+        ),
+      );
+    });
+
+    it('a promoter who is not yet vetted takes no dedup lock', async () => {
+      useDb([acct('PROMOTER'), [{ reviewed: 1 }], [{ total: 0 }], [row()]]);
+
+      await createSubmission(PROMOTER, input());
+
+      expect(ops.some(isLock)).toBe(false);
+    });
+
+    it('a regular user takes no dedup lock', async () => {
+      useDb([acct('USER'), [{ total: 0 }], [row()]]);
+
+      await createSubmission(USER, input());
+
+      expect(ops.some(isLock)).toBe(false);
+    });
+  });
+
+  describe('write errors', () => {
+    const wrap = (cause: object) =>
+      new DrizzleQueryError('insert', [], Object.assign(new Error('pg'), cause));
+
+    function failInsert(err: unknown, results: unknown[]): void {
+      ops = installFakeDb(db as never, results, (op) => {
+        if (op.root === 'insert') throw err;
+        return undefined;
+      }).ops;
+    }
+
+    it('maps a venue deleted after the check to the same 400 as the check', async () => {
+      failInsert(
+        wrap({ code: '23503', constraint: 'community_submissions_venue_id_venues_id_fk' }),
+        [acct('USER'), [{ id: VENUE_ID }], [{ total: 0 }]],
+      );
+
+      const err = await createSubmission(
+        USER,
+        input({ venueId: VENUE_ID, venueNameRaw: undefined }),
+      ).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ValidationError);
+      expect(err).toMatchObject({ message: 'Venue not found', details: { field: 'venueId' } });
+    });
+
+    it('maps a deadlock to a retryable 409', async () => {
+      failInsert(wrap({ code: '40P01' }), [acct('USER'), [{ total: 0 }]]);
+
+      await expect(createSubmission(USER, input())).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'CONFLICT',
+      });
+    });
+
+    it('rethrows a foreign key violation on another constraint', async () => {
+      const other = wrap({ code: '23503', constraint: 'community_submissions_submitter_id_fk' });
+      failInsert(other, [acct('USER'), [{ total: 0 }]]);
+
+      await expect(createSubmission(USER, input())).rejects.toBe(other);
+    });
+
+    it('rethrows an unrelated error', async () => {
+      const boom = new Error('boom');
+      failInsert(boom, [acct('USER'), [{ total: 0 }]]);
+
+      await expect(createSubmission(USER, input())).rejects.toBe(boom);
+    });
+  });
+
   describe('promoter auto-publish', () => {
     it('reads the account FOR SHARE as the first statement of the transaction', async () => {
       useDb([acct('USER'), [{ total: 0 }], [row()]]);
@@ -184,14 +280,14 @@ describe('createSubmission', () => {
       const since = new Date('2026-10-01T00:00:00Z');
       useDb([
         acct('PROMOTER', since),
+        [{ reviewed: 0 }],
         [{ total: 0 }],
         [row({ submitterId: PROMOTER })],
-        [{ reviewed: 0 }],
       ]);
 
       await createSubmission(PROMOTER, input());
 
-      const vetting = whereOf(ops[3], dialect);
+      const vetting = whereOf(ops[1], dialect);
       expect(vetting.sql).toContain('"created_at" >=');
       expect(vetting.params).toContain(since.toISOString());
     });
@@ -215,9 +311,9 @@ describe('createSubmission', () => {
     it("leaves a promoter's submission PENDING until enough of their earlier ones were admin-approved", async () => {
       useDb([
         acct('PROMOTER'),
+        [{ reviewed: 2 }],
         [{ total: 0 }],
         [row({ submitterId: PROMOTER })],
-        [{ reviewed: 2 }],
       ]);
 
       const result = await createSubmission(PROMOTER, input());
@@ -229,14 +325,14 @@ describe('createSubmission', () => {
     it('counts only submissions an admin actually reviewed as approved or merged', async () => {
       useDb([
         acct('PROMOTER'),
+        [{ reviewed: 0 }],
         [{ total: 0 }],
         [row({ submitterId: PROMOTER })],
-        [{ reviewed: 0 }],
       ]);
 
       await createSubmission(PROMOTER, input());
 
-      const vetting = whereOf(ops[3], dialect);
+      const vetting = whereOf(ops[1], dialect);
       expect(vetting.sql).toContain('"community_submissions"."reviewed_by" is not null');
       expect(vetting.params).toEqual(expect.arrayContaining([PROMOTER, 'APPROVED', 'MERGED']));
     });
@@ -245,9 +341,10 @@ describe('createSubmission', () => {
       vi.mocked(convertSubmission).mockResolvedValue({} as never);
       useDb([
         acct('PROMOTER'),
+        [{ reviewed: 3 }],
+        [],
         [{ total: 0 }],
         [row({ submitterId: PROMOTER })],
-        [{ reviewed: 3 }],
         [],
       ]);
 
@@ -267,9 +364,10 @@ describe('createSubmission', () => {
       vi.mocked(convertSubmission).mockRejectedValue(new Error('dedup exploded'));
       useDb([
         acct('PROMOTER'),
+        [{ reviewed: 5 }],
+        [],
         [{ total: 0 }],
         [row({ submitterId: PROMOTER })],
-        [{ reviewed: 5 }],
       ]);
 
       const result = await createSubmission(PROMOTER, input());
@@ -281,7 +379,7 @@ describe('createSubmission', () => {
     it('with a threshold of 0 publishes every promoter submission without a vetting query', async () => {
       settings.promoterAutoPublishAfter = 0;
       vi.mocked(convertSubmission).mockResolvedValue({} as never);
-      useDb([acct('PROMOTER'), [{ total: 0 }], [row({ submitterId: PROMOTER })], []]);
+      useDb([acct('PROMOTER'), [], [{ total: 0 }], [row({ submitterId: PROMOTER })], []]);
 
       const result = await createSubmission(PROMOTER, input());
 

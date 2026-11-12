@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 vi.mock('../../../../src/db/client', () => ({
   db: { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn(), transaction: vi.fn() },
 }));
+vi.mock('../../../../src/dedup/lock', () => ({ acquireDedupLock: vi.fn() }));
 
 import { db } from '../../../../src/db/client';
+import { acquireDedupLock } from '../../../../src/dedup/lock';
 import { adminAuditLog } from '../../../../src/db/schema/admin';
 import { artists } from '../../../../src/db/schema/artists';
 import { eventSources, incomingEvents } from '../../../../src/db/schema/event-sources';
@@ -24,7 +27,7 @@ import type {
   CreateAdminEventInput,
   UpdateAdminEventInput,
 } from '../../../../src/modules/admin/admin-event.validation';
-import { NotFoundError, ValidationError } from '../../../../src/utils/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../../../src/utils/errors';
 import { decodeCursor, encodeCursor } from '../../../../src/utils/pagination';
 import {
   installFakeDb,
@@ -636,6 +639,190 @@ describe('updateAdminEvent', () => {
 
     await expect(update({ artistIds: [A1] })).rejects.toMatchObject({ details: { missing: [A1] } });
     expect(writes('update', events)).toHaveLength(0);
+  });
+});
+
+const wrapPg = (cause: object) =>
+  new DrizzleQueryError('insert', [], Object.assign(new Error('pg'), cause));
+const lateFk = (constraint: string) => wrapPg({ code: '23503', constraint });
+
+/**
+ * Like useWorld, but the first insert into `failOn` throws `err`, and the world then reports the venue,
+ * artists and genres as gone, the way it is when the late FK violation fires.
+ */
+function useFailingInsert(w: World, failOn: unknown, err: unknown): void {
+  const inner = world(w);
+  let failed = false;
+  ops = installFakeDb(db as never, [], (op) => {
+    if (!failed && op.root === 'insert' && tableOf(op) === failOn) {
+      failed = true;
+      w.venueExists = false;
+      w.knownArtistIds = [];
+      w.knownGenreIds = [];
+      throw err;
+    }
+    return inner(op);
+  }).ops;
+}
+
+describe('late write errors', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const update = (input: Omit<UpdateAdminEventInput, 'expectedUpdatedAt'>) =>
+    updateAdminEvent(ADMIN, EVENT_ID, {
+      expectedUpdatedAt: new Date('2026-09-01T00:00:00Z'),
+      ...input,
+    });
+
+  it("createAdminEvent maps a venue deleted after the check to the check's 400", async () => {
+    useFailingInsert({ venueExists: true }, events, lateFk('events_venue_id_venues_id_fk'));
+
+    const err = await createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID })).catch(
+      (e: unknown) => e,
+    );
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({ message: 'Venue not found', details: { field: 'venueId' } });
+  });
+
+  it("createAdminEvent maps an artist deleted after the check to the check's 400, naming it", async () => {
+    useFailingInsert(
+      { knownArtistIds: [A1] },
+      eventArtists,
+      lateFk('event_artists_artist_id_artists_id_fk'),
+    );
+
+    const err = await createAdminEvent(ADMIN, createInput({ artistIds: [A1] })).catch(
+      (e: unknown) => e,
+    );
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({
+      message: 'Unknown artist IDs',
+      details: { field: 'artistIds', missing: [A1] },
+    });
+  });
+
+  it("createAdminEvent maps a genre deleted after the check to the check's 400, naming it", async () => {
+    useFailingInsert(
+      { knownGenreIds: [G1] },
+      eventGenres,
+      lateFk('event_genres_genre_id_genres_id_fk'),
+    );
+
+    const err = await createAdminEvent(ADMIN, createInput({ genreIds: [G1] })).catch(
+      (e: unknown) => e,
+    );
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({
+      message: 'Unknown genre IDs',
+      details: { field: 'genreIds', missing: [G1] },
+    });
+  });
+
+  // The venue FK fires on the events UPDATE, which the fake can't fail on a resolver's insert hook;
+  // an event_artists insert carrying the venue constraint name stands in for it.
+  it("updateAdminEvent maps a venue deleted after the check to the check's 400", async () => {
+    useFailingInsert(
+      { event: eventRow(), venueExists: true, knownArtistIds: [A1] },
+      eventArtists,
+      lateFk('events_venue_id_venues_id_fk'),
+    );
+
+    const err = await update({ venueId: VENUE_ID, artistIds: [A1] }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({ message: 'Venue not found', details: { field: 'venueId' } });
+  });
+
+  it("updateAdminEvent maps an artist deleted after the check to the check's 400", async () => {
+    useFailingInsert(
+      { event: eventRow(), knownArtistIds: [A1] },
+      eventArtists,
+      lateFk('event_artists_artist_id_artists_id_fk'),
+    );
+
+    const err = await update({ artistIds: [A1] }).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({
+      message: 'Unknown artist IDs',
+      details: { field: 'artistIds', missing: [A1] },
+    });
+  });
+
+  it('maps a deadlock to a retryable 409 on create and update', async () => {
+    useFailingInsert({}, events, wrapPg({ code: '40P01' }));
+    await expect(createAdminEvent(ADMIN, createInput())).rejects.toBeInstanceOf(ConflictError);
+
+    useFailingInsert(
+      { event: eventRow(), knownArtistIds: [A1] },
+      eventArtists,
+      wrapPg({ code: '40P01' }),
+    );
+    await expect(update({ artistIds: [A1] })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+    });
+  });
+
+  it('rethrows a foreign key violation on another constraint, and unrelated errors', async () => {
+    const other = lateFk('events_series_id_fk');
+    useFailingInsert({}, events, other);
+    await expect(createAdminEvent(ADMIN, createInput())).rejects.toBe(other);
+
+    const boom = new Error('boom');
+    useFailingInsert({ event: eventRow(), knownArtistIds: [A1] }, eventArtists, boom);
+    await expect(update({ artistIds: [A1] })).rejects.toBe(boom);
+  });
+
+  it('rethrows the original error when the reference turns out to exist after all', async () => {
+    const err = lateFk('events_venue_id_venues_id_fk');
+    const inner = world({ venueExists: true });
+    ops = installFakeDb(db as never, [], (op) => {
+      if (op.root === 'insert' && tableOf(op) === events) throw err;
+      return inner(op);
+    }).ops;
+
+    await expect(createAdminEvent(ADMIN, createInput({ venueId: VENUE_ID }))).rejects.toBe(err);
+  });
+});
+
+describe('updateAdminEvent dedup lock order', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('takes the dedup lock before the first statement when the body names a venue, including null', async () => {
+    for (const venueId of [VENUE_ID, null]) {
+      vi.clearAllMocks();
+      let opsAtLock: number | undefined;
+      vi.mocked(acquireDedupLock).mockImplementation(async () => {
+        opsAtLock = ops.length;
+      });
+      useWorld({ event: eventRow(), venueExists: true });
+
+      await updateAdminEvent(ADMIN, EVENT_ID, {
+        expectedUpdatedAt: new Date('2026-09-01T00:00:00Z'),
+        venueId,
+      });
+
+      expect(acquireDedupLock).toHaveBeenCalledOnce();
+      expect(opsAtLock).toBe(0);
+    }
+  });
+
+  it('takes no dedup lock when the body does not name a venue', async () => {
+    useWorld({ event: eventRow() });
+
+    await updateAdminEvent(ADMIN, EVENT_ID, {
+      expectedUpdatedAt: new Date('2026-09-01T00:00:00Z'),
+      title: 'New',
+    });
+
+    expect(acquireDedupLock).not.toHaveBeenCalled();
   });
 });
 
