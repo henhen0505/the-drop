@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { NotificationPreferences } from '@the-drop/types';
 import { GenrePreferencePicker } from '../components/profile/GenrePreferencePicker';
 import { NotificationToggles } from '../components/profile/NotificationToggles';
+import { PromoterSection } from '../components/profile/PromoterSection';
 import { ProfileForm } from '../components/profile/ProfileForm';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useGenrePreferences, MAX_GENRE_PREFERENCES } from '../hooks/useGenrePreferences';
@@ -62,6 +63,8 @@ export default function Profile() {
           <p className={styles.error}>Couldn&apos;t save your profile. Try again.</p>
         )}
       </section>
+
+      <PromoterSection />
 
       <section className={styles.section}>
         <h2 className={styles.sectionHeading}>Genre Preferences</h2>

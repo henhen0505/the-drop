@@ -5,6 +5,7 @@ import { AdminRoute, ProtectedRoute } from './hooks/useAuth';
 import AdminDedupReview from './pages/admin/AdminDedupReview';
 import AdminEventForm from './pages/admin/AdminEventForm';
 import AdminEvents from './pages/admin/AdminEvents';
+import AdminPromoterApplications from './pages/admin/AdminPromoterApplications';
 import AdminSubmissions from './pages/admin/AdminSubmissions';
 import AdminSyncStatus from './pages/admin/AdminSyncStatus';
 import AdminUserDetail from './pages/admin/AdminUserDetail';
@@ -18,6 +19,7 @@ import MyRaves from './pages/MyRaves';
 import NotFound from './pages/NotFound';
 import Notifications from './pages/Notifications';
 import Profile from './pages/Profile';
+import PromoterApply from './pages/PromoterApply';
 import Register from './pages/Register';
 import SearchResults from './pages/SearchResults';
 import SubmitEvent from './pages/SubmitEvent';
@@ -60,6 +62,14 @@ function App() {
           }
         />
         <Route
+          path="promoter/apply"
+          element={
+            <ProtectedRoute>
+              <PromoterApply />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="notifications"
           element={
             <ProtectedRoute>
@@ -83,6 +93,7 @@ function App() {
         <Route path="submissions" element={<AdminSubmissions />} />
         <Route path="users" element={<AdminUsers />} />
         <Route path="users/:id" element={<AdminUserDetail />} />
+        <Route path="promoter-applications" element={<AdminPromoterApplications />} />
         <Route path="dedup" element={<AdminDedupReview />} />
         <Route path="sync" element={<AdminSyncStatus />} />
       </Route>
