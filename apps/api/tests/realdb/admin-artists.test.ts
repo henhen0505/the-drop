@@ -33,6 +33,9 @@ const artistIds: string[] = [];
 
 const tagged = (label: string) => `${NAME_PREFIX}${label}-${randomUUID()}`;
 const noop = () => undefined;
+// dedup/lock.ts keeps this key private; it must match DEDUP_LOCK_KEY there. A single bigint key below
+// 2^32 shows in pg_locks as classid 0 (high 32 bits), objid (low 32 bits), objsubid 1.
+const DEDUP_LOCK_KEY = 7_331_001;
 
 async function makeUser(role: 'USER' | 'ADMIN'): Promise<string> {
   const tag = randomUUID();
@@ -182,8 +185,11 @@ const waitForWaiterOn = (pid: number) =>
 /** Waits until a backend is queued on a session or transaction advisory lock (the dedup lock). */
 const waitForAdvisoryWaiter = () =>
   pollCount(
-    "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
-    [],
+    'SELECT count(*)::int AS n FROM pg_locks ' +
+      "WHERE locktype = 'advisory' AND NOT granted " +
+      'AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) ' +
+      'AND classid = 0 AND objid = $1 AND objsubid = 1',
+    [DEDUP_LOCK_KEY],
     1,
     'advisory lock waiter',
   );
