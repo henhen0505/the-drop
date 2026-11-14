@@ -56,6 +56,32 @@ export type SubmissionStatus = (typeof SUBMISSION_STATUSES)[number];
 export const PROMOTER_APPLICATION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 export type PromoterApplicationStatus = (typeof PROMOTER_APPLICATION_STATUSES)[number];
 
+export const REPORT_REASONS = [
+  'WRONG_DATE_TIME',
+  'WRONG_VENUE',
+  'WRONG_LINEUP',
+  'BROKEN_TICKET_LINK',
+  'CANCELLED_OR_POSTPONED',
+  'DUPLICATE',
+  'SPAM',
+  'SCAM',
+  'INAPPROPRIATE',
+  'OTHER',
+] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export const REPORT_STATUSES = ['OPEN', 'RESOLVED', 'DISMISSED'] as const;
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+
+export const REPORT_RESOLUTIONS = [
+  'EVENT_UPDATED',
+  'EVENT_CANCELLED',
+  'EVENT_UNPUBLISHED',
+  'EVENT_MERGED',
+  'ALREADY_FIXED',
+] as const;
+export type ReportResolution = (typeof REPORT_RESOLUTIONS)[number];
+
 export const NOTIFICATION_TYPES = [
   'EVENT_TOMORROW',
   'EVENT_CANCELLED',

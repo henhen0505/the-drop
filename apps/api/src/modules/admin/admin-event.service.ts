@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   getTableColumns,
@@ -14,6 +15,7 @@ import {
 import type {
   ConfidenceLevel,
   EventStatus,
+  ReferencedDraftConflictDetails,
   SourceType,
   StaleConflictDetails,
 } from '@the-drop/types';
@@ -22,6 +24,7 @@ import { artists } from '../../db/schema/artists';
 import { eventSources, incomingEvents } from '../../db/schema/event-sources';
 import { eventArtists, eventGenres, events } from '../../db/schema/events';
 import { genres } from '../../db/schema/genres';
+import { eventReports } from '../../db/schema/reports';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { venues } from '../../db/schema/venues';
 import { acquireDedupLock } from '../../dedup/lock';
@@ -620,16 +623,41 @@ async function applyAdminEventUpdate(
 }
 
 /**
- * A draft that nothing else points at is deleted outright. Anything else (published, or referenced by
- * ingestion records / submissions that can't be orphaned) is cancelled instead, so history stays intact.
+ * A draft that nothing else points at is deleted outright. A draft that ingestion records, submissions
+ * or listing reports still point at is a 409 and stays a draft: cancelling it would publish a hidden
+ * (possibly spam) listing as a CANCELLED page and notify everyone who saved it. Any other status is
+ * cancelled instead of deleted, so history stays intact. Nothing is audited on the 409.
  */
 export async function deleteAdminEvent(adminId: string, eventId: string): Promise<void> {
+  try {
+    await applyAdminEventDelete(adminId, eventId);
+  } catch (err) {
+    // The victim has rolled back and written nothing (a merge or a report insert held the other end).
+    if (isDeadlockDetected(err)) {
+      throw new ConflictError('Another change was in progress; retry');
+    }
+    throw err;
+  }
+}
+
+async function applyAdminEventDelete(adminId: string, eventId: string): Promise<void> {
   await db.transaction(async (tx) => {
+    // Lock order: dedup lock -> event row FOR UPDATE. The dedup lock is the first statement: the pipeline
+    // holds it while it merges into a DRAFT, and its FOR NO KEY UPDATE on this row would otherwise wait
+    // on our delete, find no row, and mark its record FAILED (never retried). With the lock first, the
+    // pipeline either commits first (its matched_event_id is counted below: 409) or runs after (no row).
+    await acquireDedupLock(tx);
+    // FOR UPDATE before the reference counts, so they can't go stale before the delete: a report insert's
+    // FK check takes KEY SHARE on this row. One that started earlier commits before this lock is granted
+    // and is counted below (409); one that starts later waits for this transaction, then fails its FK
+    // check on the deleted row and maps to 404. Without the lock a report could commit between the
+    // count and the delete and the delete would fail on the NO ACTION FK with a 500.
     const [event] = await tx
       .select({ id: events.id, title: events.title, status: events.status })
       .from(events)
       .where(eq(events.id, eventId))
-      .limit(1);
+      .limit(1)
+      .for('update');
     if (!event) {
       throw new NotFoundError('Event not found');
     }
@@ -637,16 +665,35 @@ export async function deleteAdminEvent(adminId: string, eventId: string): Promis
     let mode: 'deleted' | 'cancelled' = 'cancelled';
     if (event.status === 'DRAFT') {
       const [ingested] = await tx
-        .select({ id: incomingEvents.id })
+        .select({ total: count() })
         .from(incomingEvents)
-        .where(eq(incomingEvents.matchedEventId, eventId))
-        .limit(1);
+        .where(eq(incomingEvents.matchedEventId, eventId));
       const [submitted] = await tx
-        .select({ id: communitySubmissions.id })
+        .select({ total: count() })
         .from(communitySubmissions)
-        .where(eq(communitySubmissions.mergedEventId, eventId))
-        .limit(1);
-      if (!ingested && !submitted) mode = 'deleted';
+        .where(eq(communitySubmissions.mergedEventId, eventId));
+      // Any report counts, whatever its status or whether it names this event as the duplicate target
+      // (that FK is SET NULL, so only event_id can block the delete).
+      const [reported] = await tx
+        .select({ total: count() })
+        .from(eventReports)
+        .where(eq(eventReports.eventId, eventId));
+      const ingestionCount = ingested?.total ?? 0;
+      const submissionCount = submitted?.total ?? 0;
+      const reportCount = reported?.total ?? 0;
+      if (ingestionCount + submissionCount + reportCount > 0) {
+        const details: ReferencedDraftConflictDetails = {
+          reason: 'REFERENCED_DRAFT',
+          ingestionCount,
+          submissionCount,
+          reportCount,
+        };
+        throw new ConflictError(
+          `This draft is linked to ${ingestionCount} ingestion records / ${submissionCount} submissions / ${reportCount} reports, so it can't be deleted. It stays unpublished.`,
+          details,
+        );
+      }
+      mode = 'deleted';
     }
 
     if (mode === 'deleted') {

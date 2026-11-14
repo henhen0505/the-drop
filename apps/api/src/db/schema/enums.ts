@@ -10,6 +10,9 @@ import {
   NOTIFICATION_TYPES,
   DEDUP_MATCH_STATUSES,
   PROMOTER_APPLICATION_STATUSES,
+  REPORT_REASONS,
+  REPORT_STATUSES,
+  REPORT_RESOLUTIONS,
 } from '@the-drop/types';
 
 /**
@@ -30,3 +33,6 @@ export const promoterApplicationStatusEnum = pgEnum(
   'promoter_application_status',
   PROMOTER_APPLICATION_STATUSES,
 );
+export const reportReasonEnum = pgEnum('report_reason', REPORT_REASONS);
+export const reportStatusEnum = pgEnum('report_status', REPORT_STATUSES);
+export const reportResolutionEnum = pgEnum('report_resolution', REPORT_RESOLUTIONS);

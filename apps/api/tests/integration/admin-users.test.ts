@@ -156,6 +156,7 @@ const DETAIL = {
   roleChangedAt: new Date('2026-10-01T00:00:00Z'),
   authMethods: { password: true, google: false },
   submissions: { pending: 0, approved: 2, rejected: 0, merged: 0 },
+  reports: { open: 0, resolved: 3, dismissed: 1 },
   promoterVetting: { threshold: 3, approvedSincePromotion: 2, vetted: false },
   roleHistory: [],
 };

@@ -146,8 +146,33 @@ describe('getAdminUser', () => {
     expect(detail.authMethods).toEqual({ password: false, google: true });
     expect(detail.submissions).toEqual({ pending: 1, approved: 4, rejected: 0, merged: 0 });
     expect(detail.promoterVetting).toBeNull();
-    // user, submission counts, role history, latest application: no vetting query.
-    expect(ops).toHaveLength(4);
+    // user, submission counts, role history, latest application, report counts: no vetting query.
+    expect(ops).toHaveLength(5);
+  });
+
+  it('counts the reports the user filed by status, defaulting absent statuses to 0', async () => {
+    const { ops } = installFakeDb(db as never, [
+      [userRow({ passwordHash: 'x', googleId: null })],
+      [],
+      [],
+      [],
+      [
+        { status: 'RESOLVED', total: 3 },
+        { status: 'DISMISSED', total: 1 },
+      ],
+    ]);
+
+    const detail = await getAdminUser(TARGET);
+
+    expect(detail.reports).toEqual({ open: 0, resolved: 3, dismissed: 1 });
+    const where = whereOf(ops[4], dialect);
+    expect(where.sql).toContain('"event_reports"."reporter_id" =');
+    expect(where.params).toEqual([TARGET]);
+  });
+
+  it('reports all zeros for a user who filed nothing', async () => {
+    installFakeDb(db as never, [[userRow({ passwordHash: 'x', googleId: null })], [], [], [], []]);
+    expect((await getAdminUser(TARGET)).reports).toEqual({ open: 0, resolved: 0, dismissed: 0 });
   });
 
   it('includes the latest promoter application as an applicant view, or null when there is none', async () => {

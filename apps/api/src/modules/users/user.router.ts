@@ -13,6 +13,8 @@ import * as stateController from '../events/user-event-state.controller';
 import { myRavesSchema } from '../events/user-event-state.validation';
 import * as submissionController from '../submissions/submission.controller';
 import { mySubmissionsSchema } from '../submissions/submission.validation';
+import * as reportController from '../reports/report.controller';
+import { myReportsSchema } from '../reports/report.validation';
 import * as promoterController from '../promoters/promoter-application.controller';
 import { createPromoterApplicationSchema } from '../promoters/promoter-application.validation';
 
@@ -45,6 +47,7 @@ router.get(
   validate(mySubmissionsSchema),
   submissionController.listMySubmissions,
 );
+router.get('/me/reports', validate(myReportsSchema), reportController.listMyReports);
 router.get('/me/promoter', promoterController.getStatus);
 router.post(
   '/me/promoter-application',

@@ -1,14 +1,16 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { eventMatchCandidates } from '../../db/schema/dedup';
 import { eventExternalIds, eventSources, incomingEvents } from '../../db/schema/event-sources';
 import { eventArtists, eventGenres, events } from '../../db/schema/events';
+import { eventReports } from '../../db/schema/reports';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { ticketLinks } from '../../db/schema/ticket-links';
 import { userEventStates } from '../../db/schema/user-event-states';
 import { acquireDedupLock } from '../../dedup/lock';
-import { NotFoundError, ValidationError } from '../../utils/errors';
-import { logAdminAction } from './audit';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
+import { isDeadlockDetected, isUniqueViolation, pgErrorConstraint } from '../../utils/pg-error';
+import { logAdminAction, logAdminActions } from './audit';
 import {
   PROVENANCE_TRACKED_FIELDS,
   getAdminEvent,
@@ -21,12 +23,35 @@ import type { MergeEventsInput } from './admin-event.validation';
  * event being merged in is folded into the one being kept and then deleted. Its sources, external IDs,
  * ticket links, saved states and pending review candidates are redirected to the kept event, artists
  * and genres are unioned, and any field the admin marked "merge" takes the merged event's value.
+ * Listing reports move with it (architecture/design-roles-catalog-moderation.md, F3.5).
  * One transaction on the dedup lock, so it can't interleave with the ingestion pipeline.
  */
 export async function mergeEvents(
   adminId: string,
   input: MergeEventsInput,
 ): Promise<AdminEventDetail> {
+  try {
+    await runMerge(adminId, input);
+  } catch (err) {
+    // The transaction has already rolled back. A reporter filing on the kept event at the same moment
+    // can collide with a report this merge repoints there: the same one-open-report index, not a bug.
+    if (isUniqueViolation(err) && pgErrorConstraint(err) === OPEN_REPORT_UNIQUE) {
+      throw new ConflictError('A report was filed on this event during the merge; retry');
+    }
+    // A report insert that holds a reporter's slot on the kept event while waiting on the merged event's
+    // lock can deadlock with step 4 repointing that reporter's report onto the same slot. Retryable.
+    if (isDeadlockDetected(err)) {
+      throw new ConflictError('Another change was in progress; retry');
+    }
+    throw err;
+  }
+  return getAdminEvent(input.keepEventId);
+}
+
+const OPEN_REPORT_UNIQUE = 'uq_event_reports_open_per_reporter';
+const CONSOLIDATED_NOTE = 'Consolidated after event merge';
+
+async function runMerge(adminId: string, input: MergeEventsInput): Promise<void> {
   const { keepEventId, mergeEventId } = input;
 
   await db.transaction(async (tx) => {
@@ -35,13 +60,33 @@ export async function mergeEvents(
     // createSubmission holds users FOR SHARE and then waits on this lock, so the reverse closes a cycle.
     await acquireDedupLock(tx);
 
-    const [keep] = await tx.select().from(events).where(eq(events.id, keepEventId)).limit(1);
-    if (!keep) {
-      throw new NotFoundError('Event to keep was not found');
-    }
-    const [merged] = await tx.select().from(events).where(eq(events.id, mergeEventId)).limit(1);
+    // Lock order: dedup lock -> merged event FOR UPDATE -> kept event FOR NO KEY UPDATE -> report rows.
+    //
+    // Merged event, FOR UPDATE: a report insert's FK check takes KEY SHARE on it and doesn't hold the dedup
+    // lock. An insert that started earlier commits before this proceeds (and the repoint below sees it); one
+    // that starts later waits here, then fails its FK check on the deleted row and maps to 404.
+    const [merged] = await tx
+      .select()
+      .from(events)
+      .where(eq(events.id, mergeEventId))
+      .limit(1)
+      .for('update');
     if (!merged) {
       throw new NotFoundError('Event to merge was not found');
+    }
+    // Kept event: the read-then-write below must not interleave with a sync's or an admin's edit of it.
+    // FOR NO KEY UPDATE, deliberately not FOR UPDATE: the UPDATE below never names a unique-key column
+    // (`slug`; the fields an admin can pull over are MERGEABLE_EVENT_FIELDS), so it never needs more than
+    // this (no-upgrade rule), and a report insert's FK KEY SHARE on the kept event stays compatible
+    // instead of queueing behind the merge.
+    const [keep] = await tx
+      .select()
+      .from(events)
+      .where(eq(events.id, keepEventId))
+      .limit(1)
+      .for('no key update');
+    if (!keep) {
+      throw new NotFoundError('Event to keep was not found');
     }
 
     const columns: Record<string, unknown> = {};
@@ -89,6 +134,109 @@ export async function mergeEvents(
       .update(communitySubmissions)
       .set({ mergedEventId: keepEventId })
       .where(eq(communitySubmissions.mergedEventId, mergeEventId));
+
+    // Listing reports. event_reports.event_id is NO ACTION, so every row has to leave the merged event
+    // before the delete below (a forgotten step fails the merge loudly instead of losing reports).
+    const reviewed = {
+      status: 'RESOLVED' as const,
+      resolution: 'EVENT_MERGED' as const,
+      reviewedBy: adminId,
+      reviewedAt: new Date(),
+    };
+    const resolvedColumns = {
+      id: eventReports.id,
+      eventId: eventReports.eventId,
+      reason: eventReports.reason,
+    };
+    // 1. Answered by this merge: DUPLICATE reports on the merged event that name the kept event (or no
+    //    event), and reports on the kept event that name the merged one. A DUPLICATE report naming a third
+    //    event is not answered by this merge: step 4 moves it and it stays OPEN.
+    const answered = await tx
+      .update(eventReports)
+      .set(reviewed)
+      .where(
+        and(
+          eq(eventReports.status, 'OPEN'),
+          or(
+            and(
+              eq(eventReports.eventId, mergeEventId),
+              eq(eventReports.reason, 'DUPLICATE'),
+              or(
+                isNull(eventReports.duplicateOfEventId),
+                eq(eventReports.duplicateOfEventId, keepEventId),
+              ),
+            ),
+            and(
+              eq(eventReports.eventId, keepEventId),
+              eq(eventReports.duplicateOfEventId, mergeEventId),
+            ),
+          ),
+        ),
+      )
+      .returning(resolvedColumns);
+    // 2. A reporter with an OPEN report on each event keeps the one on the kept event; closing the other
+    //    here avoids the one-open-report-per-reporter violation when step 4 repoints it.
+    const consolidated = await tx
+      .update(eventReports)
+      .set({ ...reviewed, resolutionNote: CONSOLIDATED_NOTE })
+      .where(
+        and(
+          eq(eventReports.status, 'OPEN'),
+          eq(eventReports.eventId, mergeEventId),
+          sql`${eventReports.reporterId} in (select r.reporter_id from ${eventReports} as r where r.event_id = ${keepEventId} and r.status = 'OPEN')`,
+        ),
+      )
+      .returning(resolvedColumns);
+    // 3. Clear the pairs that would point an event at itself once repointed. The CHECK is not deferrable,
+    //    so this must run before steps 4 and 5.
+    await tx
+      .update(eventReports)
+      .set({ duplicateOfEventId: null })
+      .where(
+        or(
+          and(
+            eq(eventReports.eventId, mergeEventId),
+            eq(eventReports.duplicateOfEventId, keepEventId),
+          ),
+          and(
+            eq(eventReports.eventId, keepEventId),
+            eq(eventReports.duplicateOfEventId, mergeEventId),
+          ),
+        ),
+      );
+    // 4. Every report, whatever its status, moves with the event.
+    const moved = await tx
+      .update(eventReports)
+      .set({ eventId: keepEventId })
+      .where(eq(eventReports.eventId, mergeEventId))
+      .returning({ id: eventReports.id });
+    // 5. Reports on other events that named the merged one as their duplicate now name the kept one.
+    await tx
+      .update(eventReports)
+      .set({ duplicateOfEventId: keepEventId })
+      .where(eq(eventReports.duplicateOfEventId, mergeEventId));
+    // 6. One audit row per auto-resolution.
+    const autoResolutions = [
+      ...answered.map((row) => ({ row, note: null })),
+      ...consolidated.map((row) => ({ row, note: CONSOLIDATED_NOTE })),
+    ];
+    await logAdminActions(
+      tx,
+      autoResolutions.map(({ row, note }) => ({
+        adminId,
+        action: 'report_resolved',
+        targetType: 'report',
+        targetId: row.id,
+        details: {
+          eventId: row.eventId,
+          reason: row.reason,
+          resolution: 'EVENT_MERGED',
+          note,
+          mergedEventId: mergeEventId,
+          keptEventId: keepEventId,
+        },
+      })),
+    );
 
     // Artists: union, keeping the kept event's billing order and appending new names after it.
     const keptArtists = await tx
@@ -166,9 +314,9 @@ export async function mergeEvents(
         mergedTitle: merged.title,
         mergedSlug: merged.slug,
         fieldsTakenFromMerged: takenFromMerged,
+        reportsMoved: moved.length,
+        reportsAutoResolved: autoResolutions.length,
       },
     });
   });
-
-  return getAdminEvent(keepEventId);
 }

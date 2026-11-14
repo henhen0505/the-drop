@@ -14,6 +14,7 @@ import { artists } from '../../../../src/db/schema/artists';
 import { eventSources, incomingEvents } from '../../../../src/db/schema/event-sources';
 import { eventArtists, eventGenres, events } from '../../../../src/db/schema/events';
 import { genres } from '../../../../src/db/schema/genres';
+import { eventReports } from '../../../../src/db/schema/reports';
 import { communitySubmissions } from '../../../../src/db/schema/submissions';
 import { venues } from '../../../../src/db/schema/venues';
 import {
@@ -90,8 +91,10 @@ interface World {
   currentArtistIds?: string[];
   currentGenreIds?: string[];
   sources?: Record<string, unknown>[];
-  ingested?: boolean;
-  submitted?: boolean;
+  // How many records of each kind point at the event (what the three delete-time counts return).
+  ingested?: number;
+  submitted?: number;
+  reported?: number;
   detailVenue?: Record<string, unknown>;
   venueTimezone?: string | null;
 }
@@ -140,8 +143,9 @@ function world(w: World): OpResolver {
         ? (w.currentGenreIds ?? []).map((genreId) => ({ genreId }))
         : [];
     if (table === eventSources) return w.sources ?? [];
-    if (table === incomingEvents) return w.ingested ? [{ id: 'inc' }] : [];
-    if (table === communitySubmissions) return w.submitted ? [{ id: 'sub' }] : [];
+    if (table === incomingEvents) return [{ total: w.ingested ?? 0 }];
+    if (table === communitySubmissions) return [{ total: w.submitted ?? 0 }];
+    if (table === eventReports) return [{ total: w.reported ?? 0 }];
     return undefined;
   };
 }
@@ -838,18 +842,32 @@ describe('deleteAdminEvent', () => {
   });
 
   it('cancels a published event instead of deleting it, without looking for references', async () => {
-    useWorld({ event: eventRow({ status: 'PUBLISHED' }) });
+    useWorld({ event: eventRow({ status: 'PUBLISHED' }), reported: 3 });
 
     await deleteAdminEvent(ADMIN, EVENT_ID);
 
     expect(writes('delete', events)).toHaveLength(0);
     expect(setOf(writes('update', events)[0])).toMatchObject({ status: 'CANCELLED' });
-    expect(ops.some((op) => tableOf(op) === incomingEvents)).toBe(false);
+    for (const table of [incomingEvents, communitySubmissions, eventReports]) {
+      expect(ops.some((op) => tableOf(op) === table)).toBe(false);
+    }
     expect(auditValues()).toMatchObject({
       action: 'delete_event',
       details: { previousStatus: 'PUBLISHED', mode: 'cancelled' },
     });
   });
+
+  it.each(['CANCELLED', 'POSTPONED', 'COMPLETED'])(
+    'cancels a %s event the same way',
+    async (status) => {
+      useWorld({ event: eventRow({ status }) });
+
+      await deleteAdminEvent(ADMIN, EVENT_ID);
+
+      expect(writes('delete', events)).toHaveLength(0);
+      expect(setOf(writes('update', events)[0])).toMatchObject({ status: 'CANCELLED' });
+    },
+  );
 
   it('hard-deletes a draft that nothing points at', async () => {
     useWorld({ event: eventRow({ status: 'DRAFT' }) });
@@ -861,16 +879,111 @@ describe('deleteAdminEvent', () => {
     expect(auditValues()).toMatchObject({ details: { previousStatus: 'DRAFT', mode: 'deleted' } });
   });
 
-  it('cancels a draft instead when an ingestion record or submission still references it', async () => {
-    useWorld({ event: eventRow({ status: 'DRAFT' }), ingested: true });
-    await deleteAdminEvent(ADMIN, EVENT_ID);
-    expect(writes('delete', events)).toHaveLength(0);
-    expect(setOf(writes('update', events)[0])).toMatchObject({ status: 'CANCELLED' });
-    expect(auditValues()).toMatchObject({ details: { mode: 'cancelled' } });
+  it.each([
+    [
+      'an ingestion record',
+      { ingested: 2 },
+      { ingestionCount: 2, submissionCount: 0, reportCount: 0 },
+    ],
+    ['a submission', { submitted: 1 }, { ingestionCount: 0, submissionCount: 1, reportCount: 0 }],
+    ['a report', { reported: 4 }, { ingestionCount: 0, submissionCount: 0, reportCount: 4 }],
+    [
+      'all three',
+      { ingested: 1, submitted: 2, reported: 3 },
+      { ingestionCount: 1, submissionCount: 2, reportCount: 3 },
+    ],
+  ])(
+    '409s REFERENCED_DRAFT for a draft referenced by %s: nothing written, no audit, never cancelled',
+    async (_label, refs, counts) => {
+      useWorld({ event: eventRow({ status: 'DRAFT' }), ...refs });
 
-    useWorld({ event: eventRow({ status: 'DRAFT' }), submitted: true });
+      const err = await deleteAdminEvent(ADMIN, EVENT_ID).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictError);
+      expect((err as ConflictError).details).toEqual({ reason: 'REFERENCED_DRAFT', ...counts });
+      expect((err as ConflictError).message).toContain(
+        `${counts.ingestionCount} ingestion records / ${counts.submissionCount} submissions / ${counts.reportCount} reports`,
+      );
+      expect(writes('delete', events)).toHaveLength(0);
+      expect(writes('update', events)).toHaveLength(0);
+      expect(writes('insert', adminAuditLog)).toHaveLength(0);
+    },
+  );
+
+  it('counts references to this event only, by the right column of each table', async () => {
+    useWorld({ event: eventRow({ status: 'DRAFT' }) });
+
     await deleteAdminEvent(ADMIN, EVENT_ID);
-    expect(writes('delete', events)).toHaveLength(0);
+
+    const where = (table: unknown) =>
+      whereOf(
+        ops.find((op) => op.root === 'select' && tableOf(op) === table),
+        dialect,
+      );
+    expect(where(incomingEvents).sql).toContain('"matched_event_id" =');
+    expect(where(communitySubmissions).sql).toContain('"merged_event_id" =');
+    expect(where(eventReports).sql).toContain('"event_id" =');
+    for (const table of [incomingEvents, communitySubmissions, eventReports]) {
+      expect(where(table).params).toEqual([EVENT_ID]);
+    }
+  });
+
+  it('takes the dedup lock as its first statement, before the event row lock', async () => {
+    useWorld({ event: eventRow({ status: 'DRAFT' }) });
+    let statementsBeforeLock = -1;
+    vi.mocked(acquireDedupLock).mockImplementation(async () => {
+      statementsBeforeLock = ops.length;
+    });
+
+    await deleteAdminEvent(ADMIN, EVENT_ID);
+
+    expect(acquireDedupLock).toHaveBeenCalledOnce();
+    expect(statementsBeforeLock).toBe(0);
+    expect(ops[0]?.steps.find((step) => step.name === 'for')?.args).toEqual(['update']);
+  });
+
+  it('maps a deadlock victim (40P01) to a retryable 409', async () => {
+    useWorld({ event: eventRow({ status: 'DRAFT' }) });
+    vi.mocked(acquireDedupLock).mockRejectedValueOnce(
+      new DrizzleQueryError('select', [], Object.assign(new Error('pg'), { code: '40P01' })),
+    );
+
+    const err = await deleteAdminEvent(ADMIN, EVENT_ID).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as Error).message).toContain('retry');
+  });
+
+  it('does not turn other errors into a 409', async () => {
+    useWorld({ event: eventRow({ status: 'DRAFT' }) });
+    const original = new Error('boom');
+    vi.mocked(acquireDedupLock).mockRejectedValueOnce(original);
+
+    await expect(deleteAdminEvent(ADMIN, EVENT_ID)).rejects.toBe(original);
+  });
+
+  it('locks the event row FOR UPDATE before it counts anything or writes', async () => {
+    useWorld({ event: eventRow({ status: 'DRAFT' }) });
+
+    await deleteAdminEvent(ADMIN, EVENT_ID);
+
+    const [first] = ops;
+    expect(first?.root).toBe('select');
+    expect(tableOf(first!)).toBe(events);
+    expect(first?.steps.find((step) => step.name === 'for')?.args).toEqual(['update']);
+    const lockIndex = 0;
+    const firstCount = ops.findIndex((op) => tableOf(op) === eventReports);
+    const deleteIndex = ops.findIndex((op) => op.root === 'delete');
+    expect(lockIndex).toBeLessThan(firstCount);
+    expect(firstCount).toBeLessThan(deleteIndex);
+  });
+
+  it('locks the row before cancelling a non-draft too', async () => {
+    useWorld({ event: eventRow({ status: 'PUBLISHED' }) });
+
+    await deleteAdminEvent(ADMIN, EVENT_ID);
+
+    expect(ops[0]?.steps.find((step) => step.name === 'for')?.args).toEqual(['update']);
   });
 });
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 
@@ -60,6 +61,37 @@ function raveRow(overrides: Record<string, unknown> = {}): Record<string, unknow
 describe('setEventState', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe('late foreign-key errors', () => {
+    const wrap = (cause: object) =>
+      new DrizzleQueryError('insert', [], Object.assign(new Error('pg'), cause));
+
+    function failInsert(err: unknown): void {
+      const fake = createFakeTx([[{ id: EVENT_ID }]], (op) => {
+        if (op.root === 'insert') throw err;
+        return undefined;
+      });
+      ops = fake.ops;
+      const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
+      for (const method of ['select', 'insert', 'delete'] as const) {
+        vi.mocked(db[method]).mockImplementation(((...args: unknown[]) =>
+          target[method]?.(...args)) as never);
+      }
+    }
+
+    it('maps an event merged or deleted after the check (23503 on the event FK) to 404', async () => {
+      failInsert(wrap({ code: '23503', constraint: 'user_event_states_event_id_events_id_fk' }));
+
+      await expect(setEventState(USER_ID, EVENT_ID, 'GOING')).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('leaves a 23503 on any other FK untouched', async () => {
+      const original = wrap({ code: '23503', constraint: 'user_event_states_user_id_users_id_fk' });
+      failInsert(original);
+
+      await expect(setEventState(USER_ID, EVENT_ID, 'GOING')).rejects.toBe(original);
+    });
   });
 
   it('404s without writing anything when the event does not exist', async () => {

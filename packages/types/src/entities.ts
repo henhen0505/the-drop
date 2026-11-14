@@ -4,6 +4,9 @@ import type {
   EventStatus,
   NotificationType,
   PromoterApplicationStatus,
+  ReportReason,
+  ReportResolution,
+  ReportStatus,
   SourceType,
   SubmissionStatus,
   UserEventState,
@@ -474,12 +477,20 @@ export interface CreateAdminEventInput {
  * `details.reason` on a 409 CONFLICT. STALE: the row changed since the client loaded it.
  * DUPLICATE_*: other rows look like the one being saved; resend with the confirm flag to proceed.
  */
-export type ConflictReason = 'STALE' | 'DUPLICATE_NAME' | 'DUPLICATE_VENUE';
+export type ConflictReason = 'STALE' | 'DUPLICATE_NAME' | 'DUPLICATE_VENUE' | 'REFERENCED_DRAFT';
 
 /** `error.details` of a 409 STALE response; `updatedAt` is the row's current value. */
 export interface StaleConflictDetails {
   reason: Extract<ConflictReason, 'STALE'>;
   updatedAt: string;
+}
+
+/** `error.details` of the 409 from DELETE /admin/events/:id on a draft that other records still point at. */
+export interface ReferencedDraftConflictDetails {
+  reason: Extract<ConflictReason, 'REFERENCED_DRAFT'>;
+  ingestionCount: number;
+  submissionCount: number;
+  reportCount: number;
 }
 
 export interface UpdateAdminEventInput {
@@ -634,10 +645,10 @@ export interface AdminUserRoleChange {
   changedAt: string;
 }
 
-// reports is added with the listing-reports feature.
 export interface AdminUserDetail extends AdminUserListItem {
   authMethods: { password: boolean; google: boolean };
   submissions: { pending: number; approved: number; rejected: number; merged: number };
+  reports: { open: number; resolved: number; dismissed: number }; // reports this user filed
   promoterVetting: PromoterVetting | null; // null unless role is PROMOTER
   roleHistory: AdminUserRoleChange[]; // newest first, max 20
   latestPromoterApplication: PromoterApplicationView | null;
@@ -933,4 +944,25 @@ export interface UpdateAdminVenueInput {
   typicalAgeRestriction?: string | null;
   typicalBagPolicy?: string | null;
   confirmDuplicate?: boolean;
+}
+
+// --- Event reports (apps/api/src/modules/reports/report.service.ts) ---
+export interface CreateReportInput {
+  reason: ReportReason;
+  details?: string;
+  duplicateOfEventId?: string;
+}
+
+/** `event.title` is the title at report time; `slug` is null when the event is now a DRAFT (the link would 404). */
+export interface MyReportView {
+  id: string;
+  eventId: string;
+  event: { id: string; title: string; slug: string | null };
+  reason: ReportReason;
+  details: string | null;
+  duplicateOfEventId: string | null;
+  status: ReportStatus;
+  resolution: ReportResolution | null;
+  createdAt: string;
+  reviewedAt: string | null;
 }

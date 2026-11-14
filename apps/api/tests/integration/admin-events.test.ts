@@ -423,6 +423,28 @@ describe('DELETE /api/v1/admin/events/:id', () => {
     expect((await remove('not-a-uuid')).status).toBe(400);
   });
 
+  it('409s REFERENCED_DRAFT with the reference counts for a draft other records point at', async () => {
+    const details = {
+      reason: 'REFERENCED_DRAFT',
+      ingestionCount: 1,
+      submissionCount: 2,
+      reportCount: 3,
+    };
+    vi.mocked(adminEventService.deleteAdminEvent).mockRejectedValueOnce(
+      new ConflictError(
+        "This draft is linked to 1 ingestion records / 2 submissions / 3 reports, so it can't be deleted. It stays unpublished.",
+        details,
+      ),
+    );
+
+    const res = await remove();
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(res.body.error.details).toEqual(details);
+    expect(res.body.error.message).toContain('3 reports');
+  });
+
   it('401s without a token and 403s for a non-admin', async () => {
     expect((await supertest(app).delete(`/api/v1/admin/events/${EVENT_ID}`)).status).toBe(401);
 

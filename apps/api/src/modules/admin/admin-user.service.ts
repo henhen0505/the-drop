@@ -2,12 +2,14 @@ import { and, count, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import {
   USER_ROLES,
   type PromoterVetting,
+  type ReportStatus,
   type SubmissionStatus,
   type UserRole,
 } from '@the-drop/types';
 import { db } from '../../db/client';
 import { adminAuditLog } from '../../db/schema/admin';
 import { promoterApplications } from '../../db/schema/promoter-applications';
+import { eventReports } from '../../db/schema/reports';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
 import { ConflictError, NotFoundError } from '../../utils/errors';
@@ -44,6 +46,8 @@ export interface AdminUserRoleChange {
 export interface AdminUserDetail extends AdminUserListItem {
   authMethods: { password: boolean; google: boolean };
   submissions: { pending: number; approved: number; rejected: number; merged: number };
+  // Reports this user filed: how often an admin acted on them (resolved) or didn't (dismissed).
+  reports: { open: number; resolved: number; dismissed: number };
   promoterVetting: PromoterVetting | null;
   roleHistory: AdminUserRoleChange[];
   latestPromoterApplication: PromoterApplicationView | null;
@@ -211,10 +215,25 @@ export async function getAdminUser(userId: string): Promise<AdminUserDetail> {
     .orderBy(desc(promoterApplications.createdAt), desc(promoterApplications.id))
     .limit(1);
 
+  const reportCounts = await db
+    .select({ status: eventReports.status, total: count() })
+    .from(eventReports)
+    .where(eq(eventReports.reporterId, userId))
+    .groupBy(eventReports.status);
+  const reportsByStatus = new Map<ReportStatus, number>(
+    reportCounts.map((entry) => [entry.status, entry.total]),
+  );
+  const reports = {
+    open: reportsByStatus.get('OPEN') ?? 0,
+    resolved: reportsByStatus.get('RESOLVED') ?? 0,
+    dismissed: reportsByStatus.get('DISMISSED') ?? 0,
+  };
+
   return {
     ...item,
     authMethods,
     submissions,
+    reports,
     promoterVetting,
     roleHistory,
     latestPromoterApplication: latestApplication

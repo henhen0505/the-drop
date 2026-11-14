@@ -5,6 +5,7 @@ import { events } from '../../db/schema/events';
 import { venues } from '../../db/schema/venues';
 import { userEventStates } from '../../db/schema/user-event-states';
 import { NotFoundError, ValidationError } from '../../utils/errors';
+import { isForeignKeyViolation, pgErrorConstraint } from '../../utils/pg-error';
 import { decodeCursor, encodeCursor, parseLimit } from '../../utils/pagination';
 import { fetchArtistsForEvents, type EventArtistSummary } from './event.service';
 
@@ -58,6 +59,8 @@ function decodeMyRavesCursor(cursor: string): { startsAt: string; id: string } {
   return { startsAt, id };
 }
 
+const EVENT_FK = 'user_event_states_event_id_events_id_fk';
+
 export async function setEventState(
   userId: string,
   eventId: string,
@@ -72,18 +75,28 @@ export async function setEventState(
     throw new NotFoundError('Event not found');
   }
 
-  const [row] = await db
-    .insert(userEventStates)
-    .values({ userId, eventId, state })
-    .onConflictDoUpdate({
-      target: [userEventStates.userId, userEventStates.eventId],
-      set: { state, updatedAt: new Date() },
-    })
-    .returning({
-      eventId: userEventStates.eventId,
-      state: userEventStates.state,
-      updatedAt: userEventStates.updatedAt,
-    });
+  let row;
+  try {
+    [row] = await db
+      .insert(userEventStates)
+      .values({ userId, eventId, state })
+      .onConflictDoUpdate({
+        target: [userEventStates.userId, userEventStates.eventId],
+        set: { state, updatedAt: new Date() },
+      })
+      .returning({
+        eventId: userEventStates.eventId,
+        state: userEventStates.state,
+        updatedAt: userEventStates.updatedAt,
+      });
+  } catch (err) {
+    // A merge or delete removed the event after the check above: the FK check waited on its row lock and
+    // then found the row gone. Only that FK is ours to explain.
+    if (isForeignKeyViolation(err) && pgErrorConstraint(err) === EVENT_FK) {
+      throw new NotFoundError('Event not found');
+    }
+    throw err;
+  }
   if (!row) {
     throw new Error('Failed to set event state');
   }

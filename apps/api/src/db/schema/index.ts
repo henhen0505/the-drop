@@ -11,5 +11,6 @@ export * from './ticket-links';
 export * from './user-event-states';
 export * from './submissions';
 export * from './promoter-applications';
+export * from './reports';
 export * from './notifications';
 export * from './admin';
