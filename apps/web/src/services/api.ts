@@ -3,7 +3,13 @@ import axios, {
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios';
-import type { ApiError, ApiResponse, CursorResponse, RefreshResponse } from '@the-drop/types';
+import type {
+  ApiError,
+  ApiResponse,
+  ConflictReason,
+  CursorResponse,
+  RefreshResponse,
+} from '@the-drop/types';
 import { clearTokens, getTokens, setTokens } from './token-store';
 
 const CSRF_HEADER = 'X-CSRF-Token';
@@ -33,6 +39,24 @@ export function isRetryableConflict(error: unknown): boolean {
     (error.details === undefined || error.details === null) &&
     /retry/i.test(error.message)
   );
+}
+
+/** The object `details` of a 409, or undefined for any other error. */
+export function conflictDetails(error: unknown): Record<string, unknown> | undefined {
+  if (!(error instanceof ApiRequestError) || error.status !== 409) return undefined;
+  const details = error.details;
+  return typeof details === 'object' && details !== null && !Array.isArray(details)
+    ? (details as Record<string, unknown>)
+    : undefined;
+}
+
+// Typed against ConflictReason so a rename there breaks this build (a runtime import from the
+// CommonJS types package would break vite build).
+const STALE_REASON: ConflictReason = 'STALE';
+
+/** 409 whose details.reason is 'STALE': the row changed since it was loaded. */
+export function isStaleConflict(error: unknown): boolean {
+  return conflictDetails(error)?.reason === STALE_REASON;
 }
 
 function isApiErrorBody(data: unknown): data is ApiError {

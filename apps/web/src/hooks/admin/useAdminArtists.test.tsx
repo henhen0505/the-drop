@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
-import { ApiRequestError, apiClient, isRetryableConflict } from '../../services/api';
+import {
+  ApiRequestError,
+  apiClient,
+  isRetryableConflict,
+  isStaleConflict,
+} from '../../services/api';
 import {
   duplicateMatches,
-  isStaleConflict,
   uniqueConflictField,
   useAdminArtist,
   useAdminArtists,

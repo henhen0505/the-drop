@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import styles from './ConfirmDialog.module.css';
 
 interface ConfirmDialogProps {
@@ -17,8 +17,12 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
-/** Reusable confirmation modal -- used for destructive/irreversible admin
- * actions (event delete, submission reject at minimum). */
+function isDisabled(element: HTMLElement): boolean {
+  return element.matches(':disabled');
+}
+
+/** Confirmation modal for destructive or one-way admin actions. Opens with focus on Cancel and hands
+ * focus back to the trigger when it closes. */
 export function ConfirmDialog({
   title,
   message,
@@ -31,6 +35,18 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  // Cancel is the safe default: Enter on a danger dialog must not confirm, and focus must not stay behind it.
+  useEffect(() => {
+    const trigger = document.activeElement;
+    cancelRef.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected && !isDisabled(trigger)) {
+        trigger.focus();
+      }
+    };
+  }, []);
+
   return (
     <div className={styles.overlay} role="presentation" onClick={onCancel}>
       <div
@@ -46,7 +62,7 @@ export function ConfirmDialog({
         <p className={styles.message}>{message}</p>
         {children}
         <div className={styles.actions}>
-          <button type="button" className={styles.cancelButton} onClick={onCancel}>
+          <button ref={cancelRef} type="button" className={styles.cancelButton} onClick={onCancel}>
             {cancelLabel}
           </button>
           <button

@@ -12,6 +12,8 @@ import AdminSubmissions from './pages/admin/AdminSubmissions';
 import AdminSyncStatus from './pages/admin/AdminSyncStatus';
 import AdminUserDetail from './pages/admin/AdminUserDetail';
 import AdminUsers from './pages/admin/AdminUsers';
+import AdminVenueForm from './pages/admin/AdminVenueForm';
+import AdminVenues from './pages/admin/AdminVenues';
 import ArtistProfile from './pages/ArtistProfile';
 import EventDetail from './pages/EventDetail';
 import EventDiscovery from './pages/EventDiscovery';
@@ -95,6 +97,9 @@ function App() {
         <Route path="artists" element={<AdminArtists />} />
         <Route path="artists/new" element={<AdminArtistForm />} />
         <Route path="artists/:id/edit" element={<AdminArtistForm />} />
+        <Route path="venues" element={<AdminVenues />} />
+        <Route path="venues/new" element={<AdminVenueForm />} />
+        <Route path="venues/:id/edit" element={<AdminVenueForm />} />
         <Route path="submissions" element={<AdminSubmissions />} />
         <Route path="users" element={<AdminUsers />} />
         <Route path="users/:id" element={<AdminUserDetail />} />

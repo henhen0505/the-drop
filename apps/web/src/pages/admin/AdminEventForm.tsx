@@ -1,11 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type {
-  ConflictReason,
-  CreateAdminEventInput,
-  EventStatus,
-  UpdateAdminEventInput,
-} from '@the-drop/types';
+import type { CreateAdminEventInput, EventStatus, UpdateAdminEventInput } from '@the-drop/types';
 import {
   AdminArtistPicker,
   type AdminArtistPickerValue,
@@ -15,7 +10,7 @@ import { VenuePicker, type VenuePickerValue } from '../../components/submissions
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { useAdminEvent, useCreateEvent, useUpdateEvent } from '../../hooks/admin/useAdminEvents';
-import { ApiRequestError } from '../../services/api';
+import { ApiRequestError, isStaleConflict } from '../../services/api';
 import { conflictingFields, diffAgainstBaseline, type FieldValue } from '../../utils/dirty-fields';
 import styles from './AdminEventForm.module.css';
 
@@ -232,21 +227,6 @@ function staleUpdatedAt(error: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-// Typed against ConflictReason so a rename there breaks this build. A local value, because a runtime
-// const can't be imported from the CommonJS types package into the Vite build.
-const STALE_REASON: ConflictReason = 'STALE';
-
-/** 409 CONFLICT with details.reason 'STALE'. */
-function isStaleError(error: unknown): boolean {
-  if (!(error instanceof ApiRequestError) || error.status !== 409) return false;
-  const details = error.details;
-  return (
-    typeof details === 'object' &&
-    details !== null &&
-    (details as { reason?: unknown }).reason === STALE_REASON
-  );
-}
-
 interface ZodIssueLike {
   path?: (string | number)[];
   message?: string;
@@ -392,7 +372,7 @@ export default function AdminEventForm() {
         {
           onSuccess: () => navigate('/admin/events'),
           onError: (err) => {
-            if (isStaleError(err)) void rebase(edited, base, staleUpdatedAt(err));
+            if (isStaleConflict(err)) void rebase(edited, base, staleUpdatedAt(err));
           },
         },
       );
@@ -631,7 +611,7 @@ export default function AdminEventForm() {
         )}
         {clientError && <p className={styles.error}>{clientError}</p>}
         {error &&
-          !isStaleError(error) &&
+          !isStaleConflict(error) &&
           !(error instanceof ApiRequestError && error.code === 'VALIDATION_ERROR') && (
             <p className={styles.error}>
               {error instanceof ApiRequestError ? error.message : 'Something went wrong.'}

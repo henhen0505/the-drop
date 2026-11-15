@@ -8,7 +8,8 @@ import type {
   UniqueFieldConflictDetails,
   UpdateAdminArtistInput,
 } from '@the-drop/types';
-import { api, apiClient, ApiRequestError, toApiRequestError } from '../../services/api';
+import { api, apiClient, conflictDetails, toApiRequestError } from '../../services/api';
+import { isUuid } from '../../utils/uuid';
 
 export interface UseAdminArtistsOptions {
   q?: string;
@@ -52,7 +53,7 @@ export function useAdminArtist(id: string | undefined) {
   return useQuery({
     queryKey: ['admin-artist', canonicalId],
     queryFn: () => api.get<AdminArtistDetail>(`/admin/artists/${canonicalId}`),
-    enabled: isArtistId(canonicalId),
+    enabled: isUuid(canonicalId),
   });
 }
 
@@ -113,30 +114,9 @@ export function useRefreshArtistFromSpotify() {
   });
 }
 
-function conflictDetails(error: unknown): Record<string, unknown> | undefined {
-  if (!(error instanceof ApiRequestError) || error.status !== 409) return undefined;
-  const details = error.details;
-  return typeof details === 'object' && details !== null && !Array.isArray(details)
-    ? (details as Record<string, unknown>)
-    : undefined;
-}
-
 // Typed against ConflictReason so a rename there breaks this build (a runtime import from the
 // CommonJS types package would break vite build).
-const STALE_REASON: ConflictReason = 'STALE';
 const DUPLICATE_NAME_REASON: ConflictReason = 'DUPLICATE_NAME';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** True for a well-formed UUID; the detail query is not sent for anything else. */
-function isArtistId(value: string | undefined): value is string {
-  return value !== undefined && UUID.test(value);
-}
-
-/** 409 whose details.reason is 'STALE': the row changed since it was loaded. */
-export function isStaleConflict(error: unknown): boolean {
-  return conflictDetails(error)?.reason === STALE_REASON;
-}
 
 /** The matches of a 409 DUPLICATE_NAME, or null for any other error. */
 export function duplicateMatches(error: unknown): DuplicateConflictDetails['matches'] | null {

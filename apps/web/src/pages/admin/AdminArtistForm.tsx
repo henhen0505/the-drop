@@ -17,14 +17,13 @@ import { ExternalLink } from '../../components/ui/ExternalLink';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import {
   duplicateMatches,
-  isStaleConflict,
   uniqueConflictField,
   useAdminArtist,
   useCreateArtist,
   useRefreshArtistFromSpotify,
   useUpdateArtist,
 } from '../../hooks/admin/useAdminArtists';
-import { ApiRequestError, isRetryableConflict } from '../../services/api';
+import { ApiRequestError, isRetryableConflict, isStaleConflict } from '../../services/api';
 import {
   conflictingFields,
   diffAgainstBaseline,
