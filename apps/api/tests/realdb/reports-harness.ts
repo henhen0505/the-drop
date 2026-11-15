@@ -7,13 +7,15 @@ import { artists } from '../../src/db/schema/artists';
 import { eventExternalIds, incomingEvents } from '../../src/db/schema/event-sources';
 import { eventArtists, events } from '../../src/db/schema/events';
 import { eventReports } from '../../src/db/schema/reports';
+import { communitySubmissions } from '../../src/db/schema/submissions';
 import { users } from '../../src/db/schema/users';
+import { venues } from '../../src/db/schema/venues';
 import { pgErrorCode, pgErrorConstraint } from '../../src/utils/pg-error';
 
-// Shared fixtures for the report realdb files (reports, reports-merge, reports-delete). Every row they create
-// carries PREFIX in a name, title, slug, email or external id, and cleanupReportRows() deletes by that prefix as
-// well as by tracked id, so a test that dies halfway (or a mutant that leaves rows behind) can't leak into the
-// next one.
+// Shared fixtures for the report realdb files (reports, reports-merge, reports-delete, report-review,
+// report-review-locks). Every row they create carries PREFIX in a name, title, slug, email or external id, and
+// cleanupReportRows() deletes by that prefix as well as by tracked id, so a test that dies halfway (or a mutant
+// that leaves rows behind) can't leak into the next one.
 
 export const PREFIX = 'realdb-rep-';
 export const tagged = (label: string) => `${PREFIX}${label}-${randomUUID()}`;
@@ -359,7 +361,10 @@ export async function cleanupReportRows(): Promise<void> {
     ...(eventIdList.length > 0 ? [inArray(incomingEvents.matchedEventId, eventIdList)] : []),
   ];
   await db.delete(incomingEvents).where(or(...incomingScope));
+  // community_submissions.merged_event_id is NO ACTION too (report-review submitters fixtures).
+  await db.delete(communitySubmissions).where(like(communitySubmissions.eventTitle, `${PREFIX}%`));
   if (eventIdList.length > 0) await db.delete(events).where(inArray(events.id, eventIdList));
+  await db.delete(venues).where(like(venues.name, `${PREFIX}%`));
   await db.delete(artists).where(like(artists.name, `${PREFIX}%`));
   if (userIdList.length > 0) await db.delete(users).where(inArray(users.id, userIdList));
 }

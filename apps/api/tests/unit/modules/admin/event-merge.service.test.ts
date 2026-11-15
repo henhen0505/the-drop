@@ -519,6 +519,29 @@ describe('mergeEvents', () => {
       expect(whereOf(step5, dialect).params).toEqual([MERGE]);
     });
 
+    it('step 5 first locks the third-event reports that name the merged event, in id order', async () => {
+      useWorld({});
+
+      await mergeEvents(ADMIN, { keepEventId: KEEP, mergeEventId: MERGE });
+
+      const step5 = reportUpdates()[4]!;
+      const lock = ops.find(
+        (op) =>
+          op.root === 'select' &&
+          tableOf(op) === eventReports &&
+          op.steps.some((s) => s.name === 'for'),
+      )!;
+      expect(lock.steps.find((s) => s.name === 'for')?.args[0]).toBe('update');
+      expect(whereOf(lock, dialect).params).toEqual([MERGE]);
+      expect(whereOf(lock, dialect).sql).toContain('"duplicate_of_event_id"');
+      const order = lock.steps.find((s) => s.name === 'orderBy')!.args;
+      expect(order.map((o) => dialect.sqlToQuery(o as never).sql)).toEqual([
+        '"event_reports"."id" asc',
+      ]);
+      expect(opIndex(lock)).toBeLessThan(opIndex(step5));
+      expect(opIndex(lock)).toBeGreaterThan(opIndex(reportUpdates()[3]!));
+    });
+
     it('writes one report_resolved audit row per auto-resolved report, answered and consolidated alike', async () => {
       useWorld({
         answered: [{ id: 'r1', eventId: MERGE, reason: 'DUPLICATE' }],

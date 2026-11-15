@@ -211,6 +211,15 @@ async function runMerge(adminId: string, input: MergeEventsInput): Promise<void>
       .where(eq(eventReports.eventId, mergeEventId))
       .returning({ id: eventReports.id });
     // 5. Reports on other events that named the merged one as their duplicate now name the kept one.
+    // Those events are not locked here, so a bulk resolve on one of them can hold some of these rows. It
+    // takes its report rows in id order; take these in id order too, so the two cannot each hold a row the
+    // other wants (a bare UPDATE would visit them in physical order).
+    await tx
+      .select({ id: eventReports.id })
+      .from(eventReports)
+      .where(eq(eventReports.duplicateOfEventId, mergeEventId))
+      .orderBy(asc(eventReports.id))
+      .for('update');
     await tx
       .update(eventReports)
       .set({ duplicateOfEventId: keepEventId })

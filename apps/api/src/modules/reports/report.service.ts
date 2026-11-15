@@ -35,6 +35,20 @@ const EVENT_NOT_FOUND = 'Event not found';
 const ALREADY_REPORTED = 'You already have an open report on this listing';
 
 type ReportRow = typeof eventReports.$inferSelect;
+/** The columns a reporter's view needs; a full row is assignable. */
+type MyReportColumns = Pick<
+  ReportRow,
+  | 'id'
+  | 'eventId'
+  | 'reason'
+  | 'details'
+  | 'duplicateOfEventId'
+  | 'eventSnapshot'
+  | 'status'
+  | 'resolution'
+  | 'createdAt'
+  | 'reviewedAt'
+>;
 
 /** MyReportView as the service returns it: timestamps are Dates until they are serialized. */
 export type MyReportView = Omit<MyReportViewWire, 'createdAt' | 'reviewedAt'> & {
@@ -49,7 +63,7 @@ export interface MyReportsResult {
 
 /** What the reporter sees: the title as it was when they reported, and a slug only while the link would work. */
 function toMyReportView(
-  report: ReportRow,
+  report: MyReportColumns,
   live: { slug: string; status: EventStatus; title: string },
 ): MyReportView {
   const snapshotTitle = (report.eventSnapshot as { title?: unknown } | null)?.title;
@@ -250,7 +264,20 @@ export async function listMyReports(
 
   const rows = await db
     .select({
-      report: eventReports,
+      // Explicit columns: resolution_note and reviewed_by are admin-only and never leave the database
+      // on this path. toMyReportView stays the second guard.
+      report: {
+        id: eventReports.id,
+        eventId: eventReports.eventId,
+        reason: eventReports.reason,
+        details: eventReports.details,
+        duplicateOfEventId: eventReports.duplicateOfEventId,
+        eventSnapshot: eventReports.eventSnapshot,
+        status: eventReports.status,
+        resolution: eventReports.resolution,
+        createdAt: eventReports.createdAt,
+        reviewedAt: eventReports.reviewedAt,
+      },
       liveSlug: events.slug,
       liveStatus: events.status,
       liveTitle: events.title,

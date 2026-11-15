@@ -966,3 +966,83 @@ export interface MyReportView {
   createdAt: string;
   reviewedAt: string | null;
 }
+
+// --- Event reports, admin side (apps/api/src/modules/admin/report-review.service.ts) ---
+export interface ReportEventSnapshot {
+  title: string;
+  startsAt: string;
+  status: EventStatus;
+  venueId: string | null;
+  venueName: string | null;
+  updatedAt: string;
+}
+
+/**
+ * MyReportView plus the reporter, the at-report snapshot and the admin note. `event` is the live row
+ * (not the snapshot); `event.updatedAt` is the token for the event PATCH's `expectedUpdatedAt`.
+ * `resolutionNote` is admin-only and never part of MyReportView.
+ */
+export interface AdminReportView extends Omit<MyReportView, 'event'> {
+  eventSnapshot: ReportEventSnapshot;
+  reporter: {
+    id: string;
+    displayName: string;
+    role: UserRole;
+    stats: { open: number; resolved: number; dismissed: number };
+  };
+  resolutionNote: string | null;
+  reviewedBy: { id: string; displayName: string } | null;
+  event: {
+    id: string;
+    title: string;
+    slug: string;
+    status: EventStatus;
+    startsAt: string;
+    updatedAt: string;
+  };
+}
+
+/** One event with at least one OPEN report. */
+export interface ReportQueueItem {
+  event: {
+    id: string;
+    title: string;
+    slug: string;
+    status: EventStatus;
+    startsAt: string;
+    primarySource: SourceType;
+    venue: { id: string; name: string; city: string } | null;
+  };
+  openCount: number;
+  distinctReporters: number;
+  reasonCounts: Partial<Record<ReportReason, number>>;
+  /** Any OPEN SPAM, SCAM or INAPPROPRIATE report. */
+  severe: boolean;
+  oldestOpenAt: string;
+  latestOpenAt: string;
+  submitters: { id: string; displayName: string; role: UserRole }[];
+}
+
+export interface ReviewReportInput {
+  status: 'RESOLVED' | 'DISMISSED';
+  /** Required when status is RESOLVED, forbidden when DISMISSED. */
+  resolution?: ReportResolution;
+  note?: string;
+}
+
+export interface BulkReviewReportsInput extends ReviewReportInput {
+  eventId: string;
+  /** 1..50; every one must belong to eventId. Takes precedence over filedAtOrBefore. */
+  reportIds?: string[];
+  /**
+   * Required when reportIds is absent: closes every OPEN report on the event with createdAt <= this
+   * (UTC ISO text, 0-6 fraction digits: the newest `createdAt` the admin's list showed, copied as is). A
+   * bound with up to 3 fraction digits covers the whole millisecond. Reports filed after stay OPEN.
+   */
+  filedAtOrBefore?: string;
+}
+
+export interface BulkReviewReportsResult {
+  resolvedCount: number;
+  reportIds: string[];
+}

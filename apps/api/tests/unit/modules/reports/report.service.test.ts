@@ -496,6 +496,30 @@ describe('listMyReports', () => {
     expect(result.cursor).toBeNull();
   });
 
+  it('selects explicit columns that exclude the admin-only resolution_note and reviewed_by', async () => {
+    useList([listRow()]);
+
+    await listMyReports(USER, {});
+
+    const projection = ops[0]!.steps[0]!.args[0] as { report: Record<string, unknown> };
+    expect(Object.keys(projection.report).sort()).toEqual(
+      [
+        'createdAt',
+        'details',
+        'duplicateOfEventId',
+        'eventId',
+        'eventSnapshot',
+        'id',
+        'reason',
+        'resolution',
+        'reviewedAt',
+        'status',
+      ].sort(),
+    );
+    expect(projection.report).not.toHaveProperty('resolutionNote');
+    expect(projection.report).not.toHaveProperty('reviewedBy');
+  });
+
   it('hides the slug when the live event is now a DRAFT', async () => {
     useList([listRow({}, { liveStatus: 'DRAFT' })]);
 

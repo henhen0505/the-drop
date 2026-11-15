@@ -58,10 +58,27 @@ export function parseLimit(rawLimit: unknown): number {
 }
 
 const UUID_CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The exact text the encoders write: toISOString (3 fraction digits) or to_char (6), always UTC 'Z'.
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+
+/**
+ * True for a timestamp Postgres can cast: the encoder format only, year 0001-9999, and a real calendar
+ * date (V8 rolls 02-30 over to 03-02, Postgres rejects it). Date.parse alone accepts year 0000, signed
+ * 6-digit years, rolled-over days and trailing junk, each a 500 at the query.
+ */
+export function isStrictTimestamp(at: string): boolean {
+  if (!CURSOR_TIME.test(at)) return false;
+  const year = Number(at.slice(0, 4));
+  if (year < 1 || year > 9999) return false;
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return parsed.toISOString().slice(0, 19) === at.slice(0, 19);
+}
 
 /**
  * Decodes a keyset cursor made of an ISO timestamp under `field` plus a UUID `id`,
  * rejecting anything else with a 400 instead of letting it reach a query.
+ * The timestamp must pass isStrictTimestamp.
  */
 export function decodeTimestampIdCursor(cursor: string, field: string): { at: string; id: string } {
   const decoded = decodeCursor(cursor);
@@ -69,7 +86,7 @@ export function decodeTimestampIdCursor(cursor: string, field: string): { at: st
   const id = decoded.id;
   if (
     typeof at !== 'string' ||
-    Number.isNaN(Date.parse(at)) ||
+    !isStrictTimestamp(at) ||
     typeof id !== 'string' ||
     !UUID_CURSOR_ID.test(id)
   ) {
