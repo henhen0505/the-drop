@@ -116,7 +116,9 @@ export class ApiConstruct extends Construct {
         {
           namespace: 'aws:elasticbeanstalk:application:environment',
           optionName: 'NODE_ENV',
-          value: props.envName === 'prod' ? 'production' : 'development',
+          // NODE_ENV means "a deployed build" (Secure refresh cookie, no dev-only flags, and the
+          // API refuses SSM_PARAM_PREFIX without it). The stage is envName, not NODE_ENV.
+          value: 'production',
         },
         {
           namespace: 'aws:elasticbeanstalk:application:environment',

@@ -49,7 +49,7 @@ export function startPoller(queueUrl: string, logger: Logger): void {
           try {
             parsed = JSON.parse(msg.Body) as JobMessage;
           } catch {
-            logger.warn({ body: msg.Body }, 'SQS message has invalid JSON, deleting');
+            logger.warn({ messageId: msg.MessageId }, 'SQS message has invalid JSON, deleting');
             await deleteMessage(client, queueUrl, msg.ReceiptHandle);
             continue;
           }

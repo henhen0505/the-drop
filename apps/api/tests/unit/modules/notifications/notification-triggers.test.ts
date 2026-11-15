@@ -6,7 +6,7 @@ vi.mock('../../../../src/db/client', () => ({
 }));
 
 vi.mock('../../../../src/config', () => ({
-  config: { submissions: { promoterAutoPublishAfter: 3 } },
+  config: { logging: { pretty: false }, submissions: { promoterAutoPublishAfter: 3 } },
 }));
 
 import { config } from '../../../../src/config';

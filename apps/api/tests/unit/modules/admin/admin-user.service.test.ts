@@ -6,7 +6,7 @@ vi.mock('../../../../src/db/client', () => ({
   db: { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn(), transaction: vi.fn() },
 }));
 vi.mock('../../../../src/config', () => ({
-  config: { submissions: { promoterAutoPublishAfter: 3 } },
+  config: { logging: { pretty: false }, submissions: { promoterAutoPublishAfter: 3 } },
 }));
 
 import { db } from '../../../../src/db/client';

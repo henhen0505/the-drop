@@ -7,6 +7,7 @@ import type {
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
+    logging: { pretty: false },
     spotify: {
       clientId: 'test-client-id' as string | undefined,
       clientSecret: 'test-client-secret' as string | undefined,

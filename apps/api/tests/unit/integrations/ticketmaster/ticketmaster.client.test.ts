@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
+    logging: { pretty: false },
     ticketmaster: { apiKey: 'test-tm-key' as string | undefined },
   },
 }));

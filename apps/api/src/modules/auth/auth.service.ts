@@ -506,11 +506,12 @@ export async function requestPasswordReset(email: string): Promise<void> {
     expiresAt,
   });
 
-  if (config.env !== 'production') {
-    logger.info(
-      { resetUrl: `http://localhost:3000/reset-password?token=${rawToken}` },
-      'Password reset requested',
-    );
+  // Local-dev only: DEV_LOG_RESET_LINKS is refused at boot in production and on any SSM host, so
+  // the raw reset token can never reach a deployed environment's logs.
+  if (config.devOnly.logResetLinks && config.frontendUrl) {
+    const url = new URL('/reset-password', config.frontendUrl);
+    url.searchParams.set('token', rawToken);
+    logger.info({ resetUrl: url.toString() }, 'Password reset link (DEV_LOG_RESET_LINKS)');
   }
 }
 

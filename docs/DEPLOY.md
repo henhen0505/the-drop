@@ -71,7 +71,7 @@ boot (the app validates all required env vars at startup).
 | SSM name                     | Type         | Becomes env var | Where it is read                                                                                                                         |
 | ---------------------------- | ------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `/the-drop/prod/db-password` | SecureString | `DB_PASSWORD`   | `secrets.ts:37-39` (constructs `DATABASE_URL`); also `database.ts:37-39` (`rds.Credentials.fromPassword` resolves it at CFN deploy time) |
-| `/the-drop/prod/jwt-secret`  | SecureString | `JWT_SECRET`    | `secrets.ts:28-29` -> `config/index.ts:18` (must be >= 32 chars)                                                                         |
+| `/the-drop/prod/jwt-secret`  | SecureString | `JWT_SECRET`    | `secrets.ts:28-29` -> `config/index.ts:24` (must be >= 32 chars)                                                                         |
 
 ```bash
 # Generate a strong DB password (no special chars that break connection strings)
@@ -90,16 +90,16 @@ aws ssm put-parameter \
 ### 2b. Optional SecureString parameters
 
 These correspond to optional fields in the env schema
-(`config/index.ts:20-24`). The app boots without them, but the features
+(`config/index.ts:26-30`). The app boots without them, but the features
 that use them will be disabled.
 
 | SSM name                               | Type         | Becomes env var         | Where it is read     |
 | -------------------------------------- | ------------ | ----------------------- | -------------------- |
-| `/the-drop/prod/google-client-id`      | SecureString | `GOOGLE_CLIENT_ID`      | `config/index.ts:20` |
-| `/the-drop/prod/spotify-client-id`     | SecureString | `SPOTIFY_CLIENT_ID`     | `config/index.ts:21` |
-| `/the-drop/prod/spotify-client-secret` | SecureString | `SPOTIFY_CLIENT_SECRET` | `config/index.ts:22` |
-| `/the-drop/prod/lastfm-api-key`        | SecureString | `LASTFM_API_KEY`        | `config/index.ts:23` |
-| `/the-drop/prod/ticketmaster-api-key`  | SecureString | `TICKETMASTER_API_KEY`  | `config/index.ts:24` |
+| `/the-drop/prod/google-client-id`      | SecureString | `GOOGLE_CLIENT_ID`      | `config/index.ts:26` |
+| `/the-drop/prod/spotify-client-id`     | SecureString | `SPOTIFY_CLIENT_ID`     | `config/index.ts:27` |
+| `/the-drop/prod/spotify-client-secret` | SecureString | `SPOTIFY_CLIENT_SECRET` | `config/index.ts:28` |
+| `/the-drop/prod/lastfm-api-key`        | SecureString | `LASTFM_API_KEY`        | `config/index.ts:29` |
+| `/the-drop/prod/ticketmaster-api-key`  | SecureString | `TICKETMASTER_API_KEY`  | `config/index.ts:30` |
 
 ```bash
 # Only create the ones you have keys for. Example:
@@ -108,6 +108,21 @@ aws ssm put-parameter \
   --type SecureString \
   --value "YOUR_TICKETMASTER_KEY"
 ```
+
+Never create `log-pretty`, `dev-log-reset-links` or `dev-expose-error-details`
+parameters. They would become `LOG_PRETTY`, `DEV_LOG_RESET_LINKS` and
+`DEV_EXPOSE_ERROR_DETAILS`, and the API refuses to boot with any of them set
+when `NODE_ENV=production` or `SSM_PARAM_PREFIX` is set. Every deployed
+environment (dev and prod stacks) runs `NODE_ENV=production`
+(`infra/cdk/lib/constructs/api.ts`), and the API also refuses to boot with
+`SSM_PARAM_PREFIX` under any other `NODE_ENV`.
+
+Before any dev-stack deploy, create the `/the-drop/dev/frontend-url` String
+parameter by hand (no IaC creates it: `frontend.ts` returns before creating it
+for dev). Without it the API refuses to boot, because `FRONTEND_URL` is required
+under `NODE_ENV=production`. The dev stack also has no CloudFront or TLS, and
+under `NODE_ENV=production` the refresh cookie is `Secure`, so browsers will not
+keep it over http. The dev stack is effectively API-only until it has TLS.
 
 ### 2c. CDK-managed parameters (do NOT create by hand)
 

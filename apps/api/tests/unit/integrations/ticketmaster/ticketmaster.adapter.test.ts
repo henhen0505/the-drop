@@ -6,6 +6,7 @@ import type {
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
+    logging: { pretty: false },
     ticketmaster: { apiKey: 'test-tm-key' as string | undefined },
   },
 }));

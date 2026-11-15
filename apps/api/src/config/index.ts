@@ -1,6 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+// 'true' / 'false' only, so a typo like 1 or yes fails boot instead of silently meaning false.
+const booleanFlag = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((v) => v === 'true');
+
 /**
  * Env var schema. Validated once at process startup so misconfiguration
  * fails loudly before the server accepts traffic, rather than surfacing
@@ -38,10 +44,41 @@ const envSchema = z
     // api-contracts.md "POST /submissions": a PROMOTER's submissions auto-publish once this many of
     // their earlier submissions have been approved (or merged) by an admin. 0 auto-publishes always.
     PROMOTER_AUTO_PUBLISH_AFTER: z.coerce.number().int().min(0).default(3),
+    // Set by Elastic Beanstalk (see server.ts); declared here only so the dev-flag guard can see it.
+    SSM_PARAM_PREFIX: z.string().optional(),
+    // Local-dev conveniences. Each is refused in production and on any SSM-backed (AWS) host.
+    LOG_PRETTY: booleanFlag,
+    DEV_LOG_RESET_LINKS: booleanFlag,
+    DEV_EXPOSE_ERROR_DETAILS: booleanFlag,
   })
   .refine((e) => e.DEDUP_REVIEW_THRESHOLD < e.DEDUP_AUTO_MERGE_THRESHOLD, {
     message: 'DEDUP_REVIEW_THRESHOLD must be lower than DEDUP_AUTO_MERGE_THRESHOLD',
     path: ['DEDUP_REVIEW_THRESHOLD'],
+  })
+  // Dev-only flags must never be on in a deployed environment. "Deployed" is NODE_ENV=production
+  // or an SSM prefix (same truthiness as server.ts, so '' is unset). Messages name the flag only.
+  .superRefine((e, ctx) => {
+    if (e.NODE_ENV !== 'production' && !e.SSM_PARAM_PREFIX) return;
+    for (const flag of ['LOG_PRETTY', 'DEV_LOG_RESET_LINKS', 'DEV_EXPOSE_ERROR_DETAILS'] as const) {
+      if (e[flag]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${flag} is not allowed in production or when SSM_PARAM_PREFIX is set`,
+          path: [flag],
+        });
+      }
+    }
+  })
+  .refine((e) => !e.DEV_LOG_RESET_LINKS || !!e.FRONTEND_URL, {
+    message: 'DEV_LOG_RESET_LINKS requires FRONTEND_URL',
+    path: ['DEV_LOG_RESET_LINKS'],
+  })
+  // STEP 9 (revertible alone): an SSM-backed host is a deployed environment, and a deployed build
+  // must run NODE_ENV=production (Secure refresh cookie, no dev affordances). infra/cdk sets it for
+  // both stacks.
+  .refine((e) => !e.SSM_PARAM_PREFIX || e.NODE_ENV === 'production', {
+    message: 'SSM_PARAM_PREFIX requires NODE_ENV=production',
+    path: ['NODE_ENV'],
   })
   // Without FRONTEND_URL, app.ts sends no CORS headers. That is fine for
   // same-origin setups, but production should state its origin: refuse to boot.
@@ -78,6 +115,15 @@ export const config = {
     url: env.DATABASE_URL,
   },
   frontendUrl: env.FRONTEND_URL,
+  logging: {
+    pretty: env.LOG_PRETTY,
+  },
+  // Refused at boot in production / on SSM hosts. Read at call time (config.devOnly.x), not
+  // destructured at import, so a test can flip one.
+  devOnly: {
+    logResetLinks: env.DEV_LOG_RESET_LINKS,
+    exposeErrorDetails: env.DEV_EXPOSE_ERROR_DETAILS,
+  },
   google: {
     clientId: env.GOOGLE_CLIENT_ID,
   },

@@ -12,6 +12,9 @@ export default defineConfig({
       // Nothing listens on port 1, so a stray unmocked query fails at once with ECONNREFUSED.
       DATABASE_URL: 'postgresql://unmocked:unmocked@127.0.0.1:1/unmocked_db_access_is_a_test_bug',
       JWT_SECRET: 'test-secret-at-least-32-characters!',
+      LOG_PRETTY: 'false',
+      DEV_LOG_RESET_LINKS: 'false',
+      DEV_EXPOSE_ERROR_DETAILS: 'false',
     },
   },
 });

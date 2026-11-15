@@ -38,6 +38,7 @@ import { refreshTokens } from '../../../../src/db/schema/auth';
 import { logger } from '../../../../src/utils/logger';
 import {
   loginOrRegisterWithGoogle,
+  requestPasswordReset,
   revokeAllUserTokens,
   revokeRefreshToken,
   rotateRefreshToken,
@@ -637,5 +638,57 @@ describe('revoke helpers', () => {
       const op = { root: 'update', steps };
       expect(whereOf(op, dialect as never).sql).toContain('"revoked_at" is null');
     }
+  });
+});
+
+describe('requestPasswordReset', () => {
+  const devOnly = config.devOnly as { logResetLinks: boolean };
+  const mutableConfig = config as { frontendUrl?: string };
+  const originalFrontendUrl = mutableConfig.frontendUrl;
+  const user = { id: USER_ID, email: 'ada@example.com' };
+
+  function logged(): string {
+    return JSON.stringify([
+      vi.mocked(logger.info).mock.calls,
+      vi.mocked(logger.warn).mock.calls,
+      vi.mocked(logger.error).mock.calls,
+    ]);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    devOnly.logResetLinks = false;
+    mutableConfig.frontendUrl = originalFrontendUrl;
+  });
+
+  it('logs no reset link by default, so no token reaches a log line', async () => {
+    installFakeDb(db as never, [[user], []]);
+    await requestPasswordReset('ada@example.com');
+    expect(logged()).not.toContain('reset-password');
+    expect(logged()).not.toContain('token=');
+  });
+
+  it('with DEV_LOG_RESET_LINKS on, logs a link on the configured frontend origin', async () => {
+    devOnly.logResetLinks = true;
+    mutableConfig.frontendUrl = 'https://app.example';
+    installFakeDb(db as never, [[user], []]);
+    await requestPasswordReset('ada@example.com');
+
+    const call = vi.mocked(logger.info).mock.calls.find((c) => 'resetUrl' in (c[0] as object));
+    const url = new URL((call![0] as { resetUrl: string }).resetUrl);
+    expect(url.origin).toBe('https://app.example');
+    expect(url.pathname).toBe('/reset-password');
+    expect(url.searchParams.get('token')).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('logs nothing for an unknown email, even with the flag on', async () => {
+    devOnly.logResetLinks = true;
+    mutableConfig.frontendUrl = 'https://app.example';
+    installFakeDb(db as never, [[]]);
+    await requestPasswordReset('nobody@example.com');
+    expect(logger.info).not.toHaveBeenCalled();
   });
 });

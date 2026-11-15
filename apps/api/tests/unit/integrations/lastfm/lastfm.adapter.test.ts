@@ -3,6 +3,7 @@ import type { LastfmArtistInfoResponse } from '../../../../src/integrations/last
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
+    logging: { pretty: false },
     lastfm: {
       apiKey: 'test-api-key' as string | undefined,
     },

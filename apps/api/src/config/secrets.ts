@@ -4,9 +4,9 @@ import { SSMClient, GetParametersByPathCommand } from '@aws-sdk/client-ssm';
  * Fetches SecureString parameters under `prefix` from SSM Parameter Store
  * and writes them into process.env before config/index.ts's env schema is
  * validated (see server.ts's import ordering). Gated on the
- * SSM_PARAM_PREFIX env var, not NODE_ENV -- Elastic Beanstalk sets
- * NODE_ENV=development for both local dev and the AWS dev environment, so
- * NODE_ENV alone can't distinguish "running locally" from "running on EB".
+ * SSM_PARAM_PREFIX env var, which only the deployed Elastic Beanstalk stacks set.
+ * Every deployed environment (dev and prod stacks) runs NODE_ENV=production, and
+ * config/index.ts refuses SSM_PARAM_PREFIX under any other NODE_ENV.
  */
 export async function loadSecretsFromSsm(prefix: string): Promise<void> {
   const client = new SSMClient({});
