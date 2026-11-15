@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { ArtistLineup } from '../components/events/ArtistLineup';
 import { EventStateToggle } from '../components/events/EventStateToggle';
+import { ReportListingButton } from '../components/events/ReportListingButton';
 import { SimilarEvents } from '../components/events/SimilarEvents';
 import { TicketLinkList } from '../components/events/TicketLinkList';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -82,6 +83,7 @@ export default function EventDetail() {
       </section>
 
       <EventStateToggle eventId={event.id} />
+      <ReportListingButton eventId={event.id} />
 
       {event.venue && (
         <section className={styles.section}>

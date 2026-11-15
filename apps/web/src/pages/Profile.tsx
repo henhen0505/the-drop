@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { NotificationPreferences } from '@the-drop/types';
 import { GenrePreferencePicker } from '../components/profile/GenrePreferencePicker';
 import { NotificationToggles } from '../components/profile/NotificationToggles';
 import { PromoterSection } from '../components/profile/PromoterSection';
 import { ProfileForm } from '../components/profile/ProfileForm';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
+import { useAuth } from '../hooks/useAuth';
 import { useGenrePreferences, MAX_GENRE_PREFERENCES } from '../hooks/useGenrePreferences';
 import { useGenres } from '../hooks/useGenres';
 import { useNotificationPreferences } from '../hooks/useNotificationPreferences';
@@ -12,6 +14,7 @@ import { useProfile } from '../hooks/useProfile';
 import styles from './Profile.module.css';
 
 export default function Profile() {
+  const { user } = useAuth();
   const {
     profile,
     isLoading: isProfileLoading,
@@ -65,6 +68,14 @@ export default function Profile() {
       </section>
 
       <PromoterSection />
+
+      {/* Admins edit listings directly and can't report. */}
+      {user?.role !== 'ADMIN' && (
+        <section className={styles.section}>
+          <h2 className={styles.sectionHeading}>Reports</h2>
+          <Link to="/my-reports">My reports</Link>
+        </section>
+      )}
 
       <section className={styles.section}>
         <h2 className={styles.sectionHeading}>Genre Preferences</h2>

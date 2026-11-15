@@ -1,0 +1,13 @@
+.button {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-decoration: underline;
+}
+
+.button:hover {
+  color: var(--color-text);
+}

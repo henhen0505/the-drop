@@ -20,6 +20,7 @@ import EventDiscovery from './pages/EventDiscovery';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import MyRaves from './pages/MyRaves';
+import MyReports from './pages/MyReports';
 import NotFound from './pages/NotFound';
 import Notifications from './pages/Notifications';
 import Profile from './pages/Profile';
@@ -46,6 +47,14 @@ function App() {
           element={
             <ProtectedRoute>
               <MyRaves />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="my-reports"
+          element={
+            <ProtectedRoute>
+              <MyReports />
             </ProtectedRoute>
           }
         />
