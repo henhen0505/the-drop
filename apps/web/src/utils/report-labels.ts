@@ -28,6 +28,15 @@ const RESOLUTION_LABELS = {
   ALREADY_FIXED: 'The listing had already been fixed.',
 } satisfies Record<ReportResolution, string>;
 
+/** Admin-facing names for each resolution (the reporter-facing sentences are above). */
+export const RESOLUTION_CHOICE_LABELS = {
+  EVENT_UPDATED: 'Listing updated (edited or merged)',
+  EVENT_CANCELLED: 'Event cancelled',
+  EVENT_UNPUBLISHED: 'Listing unpublished',
+  EVENT_MERGED: 'Merged into another listing',
+  ALREADY_FIXED: 'Already fixed',
+} satisfies Record<ReportResolution, string>;
+
 /** Plain-language status line for a report. */
 export function describeReportOutcome(
   status: ReportStatus,

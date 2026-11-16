@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { CreateAdminEventInput, EventStatus, UpdateAdminEventInput } from '@the-drop/types';
 import {
   AdminArtistPicker,
@@ -10,8 +10,10 @@ import { VenuePicker, type VenuePickerValue } from '../../components/submissions
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { useAdminEvent, useCreateEvent, useUpdateEvent } from '../../hooks/admin/useAdminEvents';
+import { useEventHasOpenReport } from '../../hooks/admin/useAdminReports';
 import { ApiRequestError, isStaleConflict } from '../../services/api';
 import { conflictingFields, diffAgainstBaseline, type FieldValue } from '../../utils/dirty-fields';
+import { isUuid } from '../../utils/uuid';
 import styles from './AdminEventForm.module.css';
 
 const MAX_TITLE_LENGTH = 200;
@@ -244,7 +246,7 @@ function fieldErrors(details: unknown): string[] {
  * snapshot as a baseline and sends only the fields the admin changed, plus the snapshot's updatedAt.
  * If the server rejects that as STALE (a sync or ticket-link refresh bumped the row), the form reloads,
  * keeps the admin's edits on top of the fresh values, and waits for a second explicit save. */
-export default function AdminEventForm() {
+function AdminEventFormInner() {
   const { id } = useParams<{ id: string }>();
   const isEdit = id !== undefined;
   const navigate = useNavigate();
@@ -261,6 +263,7 @@ export default function AdminEventForm() {
     isPending: isUpdating,
     error: updateError,
   } = useUpdateEvent(id ?? '');
+  const { data: hasOpenReports } = useEventHasOpenReport(id);
 
   const [form, setForm] = useState<FormState>(emptyForm);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -409,6 +412,12 @@ export default function AdminEventForm() {
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{isEdit ? 'Edit Event' : 'Create Event'}</h1>
+      {isEdit && id && hasOpenReports === true && (
+        <p className={styles.notice} role="status">
+          This listing has open reports.{' '}
+          <Link to={`/admin/reports/${id.toLowerCase()}`}>Review them</Link>
+        </p>
+      )}
       <form className={styles.form} onSubmit={handleSubmit} noValidate>
         <fieldset className={styles.fields} disabled={isPending || isRebasing}>
           <div className={fieldClass('title')}>
@@ -631,4 +640,14 @@ export default function AdminEventForm() {
       </form>
     </div>
   );
+}
+
+/** The route element. Keyed by the URL id, so moving between /new and different events remounts the form
+ * and no edits, baseline or in-flight state carry over. A malformed id never reaches the API. */
+export default function AdminEventForm() {
+  const { id } = useParams<{ id: string }>();
+  if (id !== undefined && !isUuid(id)) {
+    return <EmptyState title="Event not found" description="That is not a valid event id." />;
+  }
+  return <AdminEventFormInner key={id?.toLowerCase() ?? 'new'} />;
 }

@@ -6,6 +6,7 @@ const NAV_LINKS = [
   { to: '/admin/artists', label: 'Artists' },
   { to: '/admin/venues', label: 'Venues' },
   { to: '/admin/submissions', label: 'Submissions' },
+  { to: '/admin/reports', label: 'Reports' },
   { to: '/admin/users', label: 'Users' },
   { to: '/admin/promoter-applications', label: 'Promoter Applications' },
   { to: '/admin/dedup', label: 'Dedup Review' },

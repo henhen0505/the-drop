@@ -182,7 +182,7 @@ export default function AdminEvents() {
       {deletingEvent && (
         <ConfirmDialog
           title="Delete event"
-          message={`Delete "${deletingEvent.title}"? Published events are cancelled rather than removed outright.`}
+          message={`Delete "${deletingEvent.title}"? Published events are cancelled rather than removed outright. A draft that ingestion records, submissions or reports still point at can't be deleted and stays unpublished.`}
           confirmLabel="Delete"
           isConfirming={isDeleting}
           onConfirm={confirmDelete}
@@ -193,6 +193,7 @@ export default function AdminEvents() {
       {mergingEvent && (
         <MergeEventModal
           keepEvent={mergingEvent}
+          keepStatus={mergingEvent.status}
           onClose={() => setMergingEvent(null)}
           onMerged={() => setMergingEvent(null)}
         />

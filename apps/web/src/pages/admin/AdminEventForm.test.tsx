@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { apiClient } from '../../services/api';
@@ -78,6 +78,7 @@ vi.mock('../../components/submissions/VenuePicker', () => ({
 }));
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_EVENT_ID = '22222222-2222-4222-8222-222222222222';
 const A1 = 'a1';
 const A2 = 'a2';
 const G1 = 'g1';
@@ -137,6 +138,7 @@ describe('AdminEventForm', () => {
     render(
       <MemoryRouter initialEntries={[path]}>
         <QueryClientProvider client={queryClient}>
+          <Link to={`/admin/events/${OTHER_EVENT_ID}/edit`}>go to other event</Link>
           <Routes>
             <Route path="/admin/events/new" element={<AdminEventForm />} />
             <Route path="/admin/events/:id/edit" element={<AdminEventForm />} />
@@ -152,12 +154,69 @@ describe('AdminEventForm', () => {
     await screen.findByDisplayValue('Knock2 at the Mirage');
   }
 
+  /** GETs of the event itself; the open-reports banner makes its own GET under /admin/reports. */
+  const eventGets = () =>
+    apiMock.history.get.filter((request) => request.url?.startsWith('/admin/events'));
   const labelled = (text: string) => screen.getByLabelText(text) as HTMLInputElement;
   const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   const patchBody = (index = 0) =>
     JSON.parse(apiMock.history.patch[index]?.data as string) as Record<string, unknown>;
 
   describe('edit', () => {
+    it('does not call the API for an id that is not a UUID', () => {
+      renderAt('/admin/events/not-a-uuid/edit');
+
+      expect(screen.getByText('Event not found')).toBeInTheDocument();
+      expect(apiMock.history.get).toHaveLength(0);
+    });
+
+    it('remounts for another event: typed edits and the baseline do not carry over', async () => {
+      apiMock.onGet(`/admin/events/${EVENT_ID}`).reply(200, { data: detail() });
+      apiMock
+        .onGet(`/admin/events/${OTHER_EVENT_ID}`)
+        .reply(200, { data: detail({ id: OTHER_EVENT_ID, title: 'Other Event' }) });
+      await openEdit();
+      fireEvent.change(labelled('Title'), { target: { value: 'Typed for the first' } });
+
+      // A message from the first event's form must not follow the admin to the second.
+      fireEvent.change(labelled('Title'), { target: { value: 'Knock2 at the Mirage' } });
+      save();
+      await screen.findByText('No changes to save.');
+      fireEvent.change(labelled('Title'), { target: { value: 'Typed for the first' } });
+
+      fireEvent.click(screen.getByRole('link', { name: 'go to other event' }));
+      expect(screen.queryByText('No changes to save.')).not.toBeInTheDocument();
+
+      await screen.findByDisplayValue('Other Event');
+      expect(screen.queryByDisplayValue('Typed for the first')).not.toBeInTheDocument();
+      // Nothing dirty: saving the second event is a no-op, not a send of the first one's edit.
+      save();
+      await screen.findByText('No changes to save.');
+      expect(apiMock.history.patch).toHaveLength(0);
+    });
+
+    it('links to the open reports when the event has some', async () => {
+      apiMock.onGet(`/admin/events/${EVENT_ID}`).reply(200, { data: detail() });
+      apiMock.onGet('/admin/reports').reply(200, { data: [{ id: 'r1' }], cursor: null });
+      await openEdit();
+
+      const link = await screen.findByRole('link', { name: 'Review them' });
+      expect(link).toHaveAttribute('href', `/admin/reports/${EVENT_ID}`);
+      const request = apiMock.history.get.find((entry) => entry.url === '/admin/reports');
+      expect(request?.params).toEqual({ eventId: EVENT_ID, status: 'OPEN', limit: 1 });
+    });
+
+    it('shows no banner when the event has no open reports', async () => {
+      apiMock.onGet(`/admin/events/${EVENT_ID}`).reply(200, { data: detail() });
+      apiMock.onGet('/admin/reports').reply(200, { data: [], cursor: null });
+      await openEdit();
+
+      await waitFor(() =>
+        expect(apiMock.history.get.some((entry) => entry.url === '/admin/reports')).toBe(true),
+      );
+      expect(screen.queryByText('Review them')).not.toBeInTheDocument();
+    });
+
     it('sends only the dirty fields plus expectedUpdatedAt', async () => {
       apiMock.onGet(`/admin/events/${EVENT_ID}`).reply(200, { data: detail() });
       apiMock.onPatch(`/admin/events/${EVENT_ID}`).reply(200, { data: detail() });
@@ -317,7 +376,7 @@ describe('AdminEventForm', () => {
         await queryClient.refetchQueries({ queryKey: ['admin-event', EVENT_ID] });
       });
 
-      expect(apiMock.history.get).toHaveLength(2);
+      expect(eventGets()).toHaveLength(2);
       expect(labelled('Title').value).toBe('Typed by admin');
       save();
       await waitFor(() => expect(apiMock.history.patch).toHaveLength(1));
@@ -565,7 +624,7 @@ describe('AdminEventForm', () => {
       save();
 
       await screen.findByText('Something else');
-      expect(apiMock.history.get).toHaveLength(1);
+      expect(eventGets()).toHaveLength(1);
     });
   });
 

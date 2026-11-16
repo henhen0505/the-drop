@@ -6,8 +6,10 @@ import AdminArtistForm from './pages/admin/AdminArtistForm';
 import AdminArtists from './pages/admin/AdminArtists';
 import AdminDedupReview from './pages/admin/AdminDedupReview';
 import AdminEventForm from './pages/admin/AdminEventForm';
+import AdminEventReports from './pages/admin/AdminEventReports';
 import AdminEvents from './pages/admin/AdminEvents';
 import AdminPromoterApplications from './pages/admin/AdminPromoterApplications';
+import AdminReports from './pages/admin/AdminReports';
 import AdminSubmissions from './pages/admin/AdminSubmissions';
 import AdminSyncStatus from './pages/admin/AdminSyncStatus';
 import AdminUserDetail from './pages/admin/AdminUserDetail';
@@ -114,6 +116,8 @@ function App() {
         <Route path="users/:id" element={<AdminUserDetail />} />
         <Route path="promoter-applications" element={<AdminPromoterApplications />} />
         <Route path="dedup" element={<AdminDedupReview />} />
+        <Route path="reports" element={<AdminReports />} />
+        <Route path="reports/:eventId" element={<AdminEventReports />} />
         <Route path="sync" element={<AdminSyncStatus />} />
       </Route>
       <Route path="*" element={<NotFound />} />

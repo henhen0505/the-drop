@@ -1,14 +1,21 @@
 import { useState } from 'react';
-import type { AdminEventListItem, MergeableEventField } from '@the-drop/types';
+import type { AdminEventListItem, EventStatus, MergeableEventField } from '@the-drop/types';
 import { useMergeEvents } from '../../hooks/admin/useAdminEvents';
 import { AdminEventPicker } from './AdminEventPicker';
 import { ApiRequestError } from '../../services/api';
 import styles from './MergeEventModal.module.css';
 
 interface MergeEventModalProps {
-  keepEvent: AdminEventListItem;
+  /** Only the identity is used, so a page that has the event in another shape can open the modal. */
+  keepEvent: Pick<AdminEventListItem, 'id' | 'title'>;
+  /** A listing to merge in without searching (e.g. a reported listing going into the one its report names).
+   * The admin can still change it. */
+  initialTarget?: Pick<AdminEventListItem, 'id' | 'title'>;
+  /** The kept listing's status, when known, so merging into a draft or cancelled one can warn. */
+  keepStatus?: EventStatus;
   onClose: () => void;
-  onMerged: () => void;
+  /** Called with the id of the listing that was merged away (the admin may have changed the target). */
+  onMerged: (mergedEventId: string) => void;
 }
 
 const MERGEABLE_FIELDS: { field: MergeableEventField; label: string }[] = [
@@ -31,8 +38,16 @@ const MERGEABLE_FIELDS: { field: MergeableEventField; label: string }[] = [
  * "keep" (admin-event.validation.ts mergeEventsSchema comment); toggling a
  * field to "merge" takes that field's value from the event being merged in.
  */
-export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModalProps) {
-  const [target, setTarget] = useState<AdminEventListItem | null>(null);
+export function MergeEventModal({
+  keepEvent,
+  initialTarget,
+  keepStatus,
+  onClose,
+  onMerged,
+}: MergeEventModalProps) {
+  const [target, setTarget] = useState<Pick<AdminEventListItem, 'id' | 'title'> | null>(
+    initialTarget ?? null,
+  );
   const [overrides, setOverrides] = useState<
     Partial<Record<MergeableEventField, 'keep' | 'merge'>>
   >({});
@@ -53,7 +68,7 @@ export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModa
         mergeEventId: target.id,
         ...(Object.keys(fieldOverrides).length > 0 ? { fieldOverrides } : {}),
       },
-      { onSuccess: onMerged },
+      { onSuccess: () => onMerged(target.id) },
     );
   }
 
@@ -69,6 +84,19 @@ export function MergeEventModal({ keepEvent, onClose, onMerged }: MergeEventModa
         <h3 id="merge-modal-title" className={styles.title}>
           Merge into &quot;{keepEvent.title}&quot;
         </h3>
+
+        {keepStatus === 'DRAFT' && (
+          <p className={styles.error} role="alert">
+            Warning: this listing is an unpublished draft. After the merge the merged listing&apos;s
+            public page disappears.
+          </p>
+        )}
+        {keepStatus === 'CANCELLED' && (
+          <p className={styles.error} role="alert">
+            Warning: this listing is cancelled. People who saved the merged listing get a
+            &quot;cancelled&quot; notice.
+          </p>
+        )}
 
         {!target ? (
           <>

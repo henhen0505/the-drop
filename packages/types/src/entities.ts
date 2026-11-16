@@ -478,7 +478,12 @@ export interface CreateAdminEventInput {
  * `details.reason` on a 409 CONFLICT. STALE: the row changed since the client loaded it.
  * DUPLICATE_*: other rows look like the one being saved; resend with the confirm flag to proceed.
  */
-export type ConflictReason = 'STALE' | 'DUPLICATE_NAME' | 'DUPLICATE_VENUE' | 'REFERENCED_DRAFT';
+export type ConflictReason =
+  | 'STALE'
+  | 'DUPLICATE_NAME'
+  | 'DUPLICATE_VENUE'
+  | 'REFERENCED_DRAFT'
+  | 'RESOLUTION_MISMATCH';
 
 /** `error.details` of a 409 STALE response; `updatedAt` is the row's current value. */
 export interface StaleConflictDetails {
@@ -492,6 +497,15 @@ export interface ReferencedDraftConflictDetails {
   ingestionCount: number;
   submissionCount: number;
   reportCount: number;
+}
+
+/**
+ * `error.details` of the 409 from a report PATCH or bulk resolve whose resolution the audit trail does not
+ * back (e.g. EVENT_UPDATED with no edit at or after the newest report being closed). The message says why.
+ */
+export interface ResolutionMismatchDetails {
+  reason: Extract<ConflictReason, 'RESOLUTION_MISMATCH'>;
+  resolution: ReportResolution;
 }
 
 export interface UpdateAdminEventInput {

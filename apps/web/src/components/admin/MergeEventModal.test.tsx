@@ -104,4 +104,44 @@ describe('MergeEventModal', () => {
     const body = JSON.parse(apiMock.history.post[0]?.data ?? '{}');
     expect(body.fieldOverrides).toBeUndefined();
   });
+
+  it.each([
+    ['DRAFT', /unpublished draft/],
+    ['CANCELLED', /is cancelled/],
+  ] as const)('warns, without blocking, when the kept listing is %s', (keepStatus, warning) => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MergeEventModal
+          keepEvent={keepEvent}
+          keepStatus={keepStatus}
+          onClose={() => {}}
+          onMerged={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('shows no warning for a published or unknown status', () => {
+    renderModal();
+    expect(screen.queryByText(/Warning:/)).not.toBeInTheDocument();
+  });
+
+  it('reports the id of the listing that was merged away', async () => {
+    apiMock.onPost('/admin/events/merge').reply(200, { data: { ...keepEvent } });
+    const merged: string[] = [];
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MergeEventModal
+          keepEvent={keepEvent}
+          initialTarget={{ id: 'e9', title: 'Preselected' }}
+          onClose={() => {}}
+          onMerged={(id) => merged.push(id)}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Merge events' }));
+    await waitFor(() => expect(merged).toEqual(['e9']));
+  });
 });
