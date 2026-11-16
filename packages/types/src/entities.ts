@@ -346,6 +346,7 @@ export interface NotificationPreferences {
   eventRescheduled: boolean;
   artistNewEvent: boolean;
   submissionUpdates: boolean;
+  reportUpdates: boolean;
 }
 
 export type UpdateNotificationPreferences = Partial<NotificationPreferences>;

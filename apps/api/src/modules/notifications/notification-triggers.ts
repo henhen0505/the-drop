@@ -1,10 +1,11 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import type { NotificationType } from '@the-drop/types';
+import type { NotificationType, ReportReason, ReportResolution } from '@the-drop/types';
 import { config } from '../../config';
 import { db } from '../../db/client';
 import { artists } from '../../db/schema/artists';
 import { eventArtists, events } from '../../db/schema/events';
 import { notificationPreferences, notifications } from '../../db/schema/notifications';
+import { eventReports } from '../../db/schema/reports';
 import { promoterApplications } from '../../db/schema/promoter-applications';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
@@ -34,6 +35,7 @@ interface PreferenceRow {
   eventRescheduled: boolean;
   artistNewEvent: boolean;
   submissionUpdates: boolean;
+  reportUpdates: boolean;
 }
 
 const DEFAULT_PREFERENCES: PreferenceRow = {
@@ -42,6 +44,7 @@ const DEFAULT_PREFERENCES: PreferenceRow = {
   eventRescheduled: true,
   artistNewEvent: true,
   submissionUpdates: true,
+  reportUpdates: true,
 };
 
 async function fetchPreferenceMap(userIds: string[]): Promise<Map<string, PreferenceRow>> {
@@ -58,6 +61,7 @@ async function fetchPreferenceMap(userIds: string[]): Promise<Map<string, Prefer
         eventRescheduled: notificationPreferences.eventRescheduled,
         artistNewEvent: notificationPreferences.artistNewEvent,
         submissionUpdates: notificationPreferences.submissionUpdates,
+        reportUpdates: notificationPreferences.reportUpdates,
       })
       .from(notificationPreferences)
       .where(inArray(notificationPreferences.userId, ids.slice(i, i + INSERT_CHUNK_SIZE)));
@@ -69,6 +73,7 @@ async function fetchPreferenceMap(userIds: string[]): Promise<Map<string, Prefer
         eventRescheduled: row.eventRescheduled,
         artistNewEvent: row.artistNewEvent,
         submissionUpdates: row.submissionUpdates,
+        reportUpdates: row.reportUpdates,
       });
     }
   }
@@ -365,6 +370,117 @@ export async function scanPromoterApplicationRejections(): Promise<number> {
     body: 'See your profile for details.',
     data: { applicationId: row.applicationId },
   }));
+
+  return insertNotifications(candidates);
+}
+
+// Reasons whose listing title is spam, a scam or offensive text the listing's author wrote; echoing it
+// into a notification would republish it, so these get the generic title (design F3.7, lead-risk NOTE).
+const GENERIC_TITLE_REASONS: readonly ReportReason[] = ['SPAM', 'SCAM', 'INAPPROPRIATE'];
+
+// Canned copy only. The admin's resolution_note (including the merge's "Consolidated after event merge")
+// is never read by the scan.
+const REPORT_RESOLUTION_BODIES: Record<ReportResolution, string> = {
+  EVENT_UPDATED: 'The listing was corrected.',
+  EVENT_CANCELLED: 'The listing is now marked cancelled.',
+  EVENT_UNPUBLISHED: 'The listing was removed.',
+  // A DUPLICATE report gets REPORT_MERGED_DUPLICATE_BODY instead.
+  EVENT_MERGED: 'This listing was combined with another listing for the same event.',
+  ALREADY_FIXED: 'The listing had already been corrected.',
+};
+const REPORT_MERGED_DUPLICATE_BODY = 'The duplicate listings were combined into one.';
+const REPORT_DISMISSED_BODY = "We reviewed the listing and didn't make any changes.";
+
+/**
+ * Reports closed in the last 24 hours (RESOLVED or DISMISSED), for reporters with reportUpdates on (a
+ * missing preferences row counts as on). A report closes once, by the admin resolve or by event merge,
+ * so REPORT_REVIEWED:<reportId> is sent at most once. Selects only what the notification needs:
+ * never resolution_note or reviewed_by.
+ */
+export async function scanReportReviews(): Promise<number> {
+  const { rows, severeEvents } = await db.transaction(
+    async (tx) => {
+      const rows = await tx
+        .select({
+          userId: eventReports.reporterId,
+          reportId: eventReports.id,
+          eventId: eventReports.eventId,
+          reason: eventReports.reason,
+          status: eventReports.status,
+          resolution: eventReports.resolution,
+          snapshotTitle: sql<string | null>`${eventReports.eventSnapshot} ->> 'title'`,
+        })
+        .from(eventReports)
+        .where(
+          and(
+            inArray(eventReports.status, ['RESOLVED', 'DISMISSED']),
+            sql`${eventReports.reviewedAt} >= now() - interval '24 hours'`,
+            // Skips future-dated and 'infinity' values (hand-written SQL only).
+            sql`${eventReports.reviewedAt} <= now()`,
+          ),
+        )
+        // Concurrent runs insert in the same order.
+        .orderBy(eventReports.id);
+
+      // Events with any report (of any status) for a severe reason: the snapshot title may be the spammer's
+      // text. A separate query bounded by the window's events (idx_event_reports_event), not a select-list
+      // subquery, which plans as a seq scan of the whole table on every tick. A lookup error fails the scan.
+      // Both reads share one snapshot (repeatable read): a merge committing between them would otherwise
+      // move a report and its severe sibling to another event and the sibling lookup would miss it; the
+      // dedup key would make the leaked title permanent. Preferences and the insert stay outside.
+      const severeEvents = new Set<string>();
+      if (rows.length > 0) {
+        const eventIds = [...new Set(rows.map((row) => row.eventId))];
+        // One distinct event id per match (group by); chunked like the other id lists.
+        for (let i = 0; i < eventIds.length; i += INSERT_CHUNK_SIZE) {
+          const severe = await tx
+            .select({ eventId: eventReports.eventId })
+            .from(eventReports)
+            .where(
+              and(
+                inArray(eventReports.eventId, eventIds.slice(i, i + INSERT_CHUNK_SIZE)),
+                inArray(eventReports.reason, GENERIC_TITLE_REASONS),
+              ),
+            )
+            .groupBy(eventReports.eventId);
+          for (const r of severe) severeEvents.add(r.eventId);
+        }
+      }
+      return { rows, severeEvents };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+
+  const prefs = await fetchPreferenceMap(rows.map((row) => row.userId));
+  const candidates: Candidate[] = [];
+  for (const row of rows) {
+    if (!preferenceFor(prefs, row.userId).reportUpdates) continue;
+    // The CHECK on event_reports ties RESOLVED to a resolution and DISMISSED to none; skip anything else.
+    const body =
+      row.status === 'DISMISSED'
+        ? REPORT_DISMISSED_BODY
+        : row.resolution === 'EVENT_MERGED' && row.reason === 'DUPLICATE'
+          ? REPORT_MERGED_DUPLICATE_BODY
+          : row.resolution
+            ? REPORT_RESOLUTION_BODIES[row.resolution]
+            : null;
+    if (body === null) continue;
+    const generic =
+      GENERIC_TITLE_REASONS.includes(row.reason) ||
+      severeEvents.has(row.eventId) ||
+      row.resolution === 'EVENT_UNPUBLISHED' ||
+      row.snapshotTitle === null ||
+      row.snapshotTitle.trim() === '';
+    candidates.push({
+      userId: row.userId,
+      ...dedupKeys.REPORT_REVIEWED({ reportId: row.reportId }),
+      title: generic
+        ? 'Thanks for your report'
+        : `Thanks for your report on "${row.snapshotTitle}"`,
+      body,
+      data: { reportId: row.reportId, eventId: row.eventId },
+    });
+  }
 
   return insertNotifications(candidates);
 }

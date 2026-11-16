@@ -4,6 +4,7 @@ import {
   scanEventRescheduled,
   scanEventTomorrow,
   scanPromoterApplicationRejections,
+  scanReportReviews,
   scanRoleChanges,
   scanSubmissionUpdates,
 } from '../../modules/notifications/notification-triggers';
@@ -19,6 +20,7 @@ export async function handleNotificationDispatch(_message: JobMessage): Promise<
     submissionUpdates,
     roleChanges,
     applicationRejections,
+    reportReviews,
   ] = await Promise.all([
     scanEventTomorrow(),
     scanEventCancelled(),
@@ -27,6 +29,7 @@ export async function handleNotificationDispatch(_message: JobMessage): Promise<
     scanSubmissionUpdates(),
     scanRoleChanges(),
     scanPromoterApplicationRejections(),
+    scanReportReviews(),
   ]);
 
   logger.info(
@@ -38,6 +41,7 @@ export async function handleNotificationDispatch(_message: JobMessage): Promise<
       submissionUpdates,
       roleChanges,
       applicationRejections,
+      reportReviews,
     },
     'Notification dispatch job complete',
   );

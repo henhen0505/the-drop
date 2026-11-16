@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { NotificationItem } from '@the-drop/types';
 import { NotificationRow } from '../components/notifications/NotificationRow';
 import { EmptyState } from '../components/ui/EmptyState';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
@@ -22,11 +23,16 @@ export default function Notifications() {
   } = useNotifications({ unreadOnly: unreadOnly || undefined });
   const { sentinelRef } = useInfiniteScroll({ fetchNextPage, hasNextPage, isFetchingNextPage });
 
-  function handleRowClick(id: string, readAt: string | null, data: Record<string, unknown> | null) {
-    if (readAt === null) {
-      markRead(id);
+  function handleRowClick(notification: NotificationItem) {
+    if (notification.readAt === null) {
+      markRead(notification.id);
     }
-    const eventId = data?.eventId;
+    // REPORT_REVIEWED: the listing may be unpublished or merged away, so go to the reporter's list.
+    if (notification.type === 'REPORT_REVIEWED') {
+      navigate('/my-reports');
+      return;
+    }
+    const eventId = notification.data?.eventId;
     if (typeof eventId === 'string') {
       navigate(`/events/${eventId}`);
     }
@@ -69,9 +75,7 @@ export default function Notifications() {
               <NotificationRow
                 key={notification.id}
                 notification={notification}
-                onClick={() =>
-                  handleRowClick(notification.id, notification.readAt, notification.data)
-                }
+                onClick={() => handleRowClick(notification)}
               />
             ))}
           </div>

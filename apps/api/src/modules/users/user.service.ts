@@ -48,6 +48,7 @@ export interface NotificationPrefsResponse {
   eventRescheduled: boolean;
   artistNewEvent: boolean;
   submissionUpdates: boolean;
+  reportUpdates: boolean;
 }
 
 function toProfileResponse(user: UserRow): ProfileResponse {
@@ -74,6 +75,7 @@ function toNotificationPrefsResponse(row: NotificationPrefsRow): NotificationPre
     eventRescheduled: row.eventRescheduled,
     artistNewEvent: row.artistNewEvent,
     submissionUpdates: row.submissionUpdates,
+    reportUpdates: row.reportUpdates,
   };
 }
 

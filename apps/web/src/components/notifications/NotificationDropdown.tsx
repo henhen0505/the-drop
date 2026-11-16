@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import type { NotificationItem } from '@the-drop/types';
 import { useNotifications } from '../../hooks/useNotifications';
 import { NotificationRow } from './NotificationRow';
 import styles from './NotificationDropdown.module.css';
@@ -27,11 +28,17 @@ export function NotificationDropdown({ onClose }: NotificationDropdownProps) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [onClose]);
 
-  function handleRowClick(id: string, readAt: string | null, data: Record<string, unknown> | null) {
-    if (readAt === null) {
-      markRead(id);
+  function handleRowClick(notification: NotificationItem) {
+    if (notification.readAt === null) {
+      markRead(notification.id);
     }
-    const eventId = data?.eventId;
+    // REPORT_REVIEWED: the listing may be unpublished or merged away, so go to the reporter's list.
+    if (notification.type === 'REPORT_REVIEWED') {
+      navigate('/my-reports');
+      onClose();
+      return;
+    }
+    const eventId = notification.data?.eventId;
     if (typeof eventId === 'string') {
       navigate(`/events/${eventId}`);
       onClose();
@@ -55,7 +62,7 @@ export function NotificationDropdown({ onClose }: NotificationDropdownProps) {
           <NotificationRow
             key={notification.id}
             notification={notification}
-            onClick={() => handleRowClick(notification.id, notification.readAt, notification.data)}
+            onClick={() => handleRowClick(notification)}
           />
         ))}
       </div>

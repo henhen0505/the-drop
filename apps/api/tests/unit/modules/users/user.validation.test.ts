@@ -143,8 +143,15 @@ describe('updateNotificationPrefsSchema', () => {
         eventRescheduled: true,
         artistNewEvent: false,
         submissionUpdates: true,
+        reportUpdates: false,
       }).success,
     ).toBe(true);
+  });
+
+  it('rejects a non-boolean reportUpdates', () => {
+    expect(updateNotificationPrefsSchema.body.safeParse({ reportUpdates: 'no' }).success).toBe(
+      false,
+    );
   });
 
   it('rejects non-boolean values', () => {

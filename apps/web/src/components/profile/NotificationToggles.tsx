@@ -12,6 +12,7 @@ const FIELDS: { key: keyof NotificationPreferences; label: string }[] = [
   { key: 'eventRescheduled', label: 'Event rescheduled' },
   { key: 'artistNewEvent', label: 'New event from followed artist' },
   { key: 'submissionUpdates', label: 'Submission status updates' },
+  { key: 'reportUpdates', label: 'Updates on listings I reported' },
 ];
 
 export function NotificationToggles({ preferences, onChange }: NotificationTogglesProps) {

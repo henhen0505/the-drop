@@ -275,6 +275,7 @@ describe('GET /api/v1/users/me/notification-preferences', () => {
       eventRescheduled: true,
       artistNewEvent: true,
       submissionUpdates: true,
+      reportUpdates: true,
     });
 
     const res = await supertest(app)
@@ -283,6 +284,7 @@ describe('GET /api/v1/users/me/notification-preferences', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.eventTomorrow).toBe(true);
+    expect(res.body.data.reportUpdates).toBe(true);
   });
 });
 
@@ -298,6 +300,7 @@ describe('PATCH /api/v1/users/me/notification-preferences', () => {
       eventRescheduled: true,
       artistNewEvent: true,
       submissionUpdates: true,
+      reportUpdates: true,
     });
 
     const res = await supertest(app)
@@ -307,6 +310,28 @@ describe('PATCH /api/v1/users/me/notification-preferences', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.eventTomorrow).toBe(false);
+  });
+
+  it('passes reportUpdates through to the service', async () => {
+    vi.mocked(userService.updateNotificationPreferences).mockResolvedValue({
+      eventTomorrow: true,
+      eventCancelled: true,
+      eventRescheduled: true,
+      artistNewEvent: true,
+      submissionUpdates: true,
+      reportUpdates: false,
+    });
+
+    const res = await supertest(app)
+      .patch('/api/v1/users/me/notification-preferences')
+      .set('Authorization', AUTH_HEADER)
+      .send({ reportUpdates: false });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.reportUpdates).toBe(false);
+    expect(userService.updateNotificationPreferences).toHaveBeenCalledWith(expect.any(String), {
+      reportUpdates: false,
+    });
   });
 
   it('returns 400 for non-boolean values', async () => {

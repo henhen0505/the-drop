@@ -142,16 +142,24 @@ describe('migration 0014', () => {
   });
 
   it('applies alone, in its own transaction, on a database already at 0013 that holds data', async () => {
-    const upTo13 = { ...journal, entries: journal.entries.filter((e) => e.idx <= 13) };
-    expect(upTo13.entries).toHaveLength(journal.entries.length - 1);
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'realdb-0013-'));
-    try {
-      fs.mkdirSync(path.join(folder, 'meta'));
-      fs.writeFileSync(path.join(folder, 'meta', '_journal.json'), JSON.stringify(upTo13));
-      for (const e of upTo13.entries) {
-        fs.copyFileSync(path.join(MIGRATIONS, `${e.tag}.sql`), path.join(folder, `${e.tag}.sql`));
+    const upTo13 = { ...journal, entries: journal.entries.filter((e) => e.idx < ENTRY_0014.idx) };
+    expect(upTo13.entries).toHaveLength(ENTRY_0014.idx);
+    // Folders holding the journal up to (and including) a given idx, so later migrations can't join in.
+    const folders: string[] = [];
+    const folderUpTo = (last: number) => {
+      const subset = { ...journal, entries: journal.entries.filter((e) => e.idx <= last) };
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `realdb-upto-${last}-`));
+      folders.push(dir);
+      fs.mkdirSync(path.join(dir, 'meta'));
+      fs.writeFileSync(path.join(dir, 'meta', '_journal.json'), JSON.stringify(subset));
+      for (const e of subset.entries) {
+        fs.copyFileSync(path.join(MIGRATIONS, `${e.tag}.sql`), path.join(dir, `${e.tag}.sql`));
       }
-
+      return dir;
+    };
+    const folder = folderUpTo(ENTRY_0014.idx - 1);
+    const folder14 = folderUpTo(ENTRY_0014.idx);
+    try {
       await withScratchDatabase('m14alone', async (scratch) => {
         await migrate(drizzle(scratch), { migrationsFolder: folder });
         expect(await migrationRows(scratch)).toEqual({ n: upTo13.entries.length, xacts: 1 });
@@ -171,8 +179,8 @@ describe('migration 0014', () => {
           [user!.id, event!.id],
         );
 
-        await migrate(drizzle(scratch), { migrationsFolder: MIGRATIONS });
-        expect(await migrationRows(scratch)).toEqual({ n: journal.entries.length, xacts: 2 });
+        await migrate(drizzle(scratch), { migrationsFolder: folder14 });
+        expect(await migrationRows(scratch)).toEqual({ n: ENTRY_0014.idx + 1, xacts: 2 });
         // 0014's row is the only one written by its transaction.
         const {
           rows: [alone],
@@ -189,7 +197,7 @@ describe('migration 0014', () => {
         );
       });
     } finally {
-      fs.rmSync(folder, { recursive: true, force: true });
+      for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

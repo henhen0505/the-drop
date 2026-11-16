@@ -14,6 +14,7 @@ vi.mock('../../../src/modules/notifications/notification-triggers', () => ({
   scanSubmissionUpdates: vi.fn(),
   scanRoleChanges: vi.fn(),
   scanPromoterApplicationRejections: vi.fn(),
+  scanReportReviews: vi.fn(),
 }));
 
 import { db } from '../../../src/db/client';
@@ -177,7 +178,7 @@ describe('handleNotificationDispatch', () => {
     vi.clearAllMocks();
   });
 
-  it('runs all seven trigger scans and logs each count', async () => {
+  it('runs all eight trigger scans and logs each count', async () => {
     vi.mocked(triggers.scanEventTomorrow).mockResolvedValue(1);
     vi.mocked(triggers.scanEventCancelled).mockResolvedValue(2);
     vi.mocked(triggers.scanEventRescheduled).mockResolvedValue(0);
@@ -185,6 +186,7 @@ describe('handleNotificationDispatch', () => {
     vi.mocked(triggers.scanSubmissionUpdates).mockResolvedValue(4);
     vi.mocked(triggers.scanRoleChanges).mockResolvedValue(5);
     vi.mocked(triggers.scanPromoterApplicationRejections).mockResolvedValue(6);
+    vi.mocked(triggers.scanReportReviews).mockResolvedValue(7);
     const info = vi.spyOn(logger, 'info').mockImplementation(() => logger);
 
     await handleNotificationDispatch(MESSAGE);
@@ -196,6 +198,7 @@ describe('handleNotificationDispatch', () => {
     expect(triggers.scanSubmissionUpdates).toHaveBeenCalledTimes(1);
     expect(triggers.scanRoleChanges).toHaveBeenCalledTimes(1);
     expect(triggers.scanPromoterApplicationRejections).toHaveBeenCalledTimes(1);
+    expect(triggers.scanReportReviews).toHaveBeenCalledTimes(1);
     expect(info).toHaveBeenCalledWith(
       {
         eventTomorrow: 1,
@@ -205,6 +208,7 @@ describe('handleNotificationDispatch', () => {
         submissionUpdates: 4,
         roleChanges: 5,
         applicationRejections: 6,
+        reportReviews: 7,
       },
       'Notification dispatch job complete',
     );

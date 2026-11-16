@@ -1,3 +1,4 @@
+import { REPORT_RESOLUTIONS } from '@the-drop/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
@@ -13,6 +14,7 @@ import { config } from '../../../../src/config';
 import { db } from '../../../../src/db/client';
 import { events } from '../../../../src/db/schema/events';
 import { notificationPreferences, notifications } from '../../../../src/db/schema/notifications';
+import { eventReports } from '../../../../src/db/schema/reports';
 import { promoterApplications } from '../../../../src/db/schema/promoter-applications';
 import { users } from '../../../../src/db/schema/users';
 import { dedupKeys } from '../../../../src/modules/notifications/notification-keys';
@@ -22,6 +24,7 @@ import {
   scanEventRescheduled,
   scanEventTomorrow,
   scanPromoterApplicationRejections,
+  scanReportReviews,
   scanRoleChanges,
   scanSubmissionUpdates,
 } from '../../../../src/modules/notifications/notification-triggers';
@@ -43,6 +46,8 @@ interface World {
   prefsRows?: Record<string, unknown>[];
   // Keys the DB would reject via ON CONFLICT DO NOTHING.
   conflictingKeys?: string[];
+  // Event ids the severe-sibling lookup returns (the second select on event_reports).
+  severeEventIds?: string[];
 }
 
 function world(w: World): OpResolver {
@@ -58,6 +63,9 @@ function world(w: World): OpResolver {
     if (op.root !== 'select') return undefined;
     const table = tableOf(op);
     if (table === notificationPreferences) return w.prefsRows ?? [];
+    if (table === eventReports && selectedKeys(op).join() === 'eventId') {
+      return (w.severeEventIds ?? []).map((eventId) => ({ eventId }));
+    }
     return w.mainRows ?? [];
   };
 }
@@ -890,5 +898,336 @@ describe('scanPromoterApplicationRejections', () => {
     });
 
     expect(await scanPromoterApplicationRejections()).toBe(0);
+  });
+});
+
+describe('scanReportReviews', () => {
+  const row = {
+    userId: 'u1',
+    reportId: 'r1',
+    eventId: 'e1',
+    reason: 'WRONG_DATE_TIME',
+    status: 'RESOLVED',
+    resolution: 'EVENT_UPDATED',
+    snapshotTitle: 'Knock2 Live',
+    // Never selected; present so a leak into the stored notification would show.
+    resolutionNote: 'internal note',
+    reviewedBy: 'admin-1',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sends the canned copy with only the report and event ids as data', async () => {
+    useWorld({ mainRows: [row] });
+
+    const count = await scanReportReviews();
+
+    expect(count).toBe(1);
+    expect(insertedValues()).toEqual([
+      {
+        userId: 'u1',
+        type: 'REPORT_REVIEWED',
+        dedupKey: 'REPORT_REVIEWED:r1',
+        title: 'Thanks for your report on "Knock2 Live"',
+        body: 'The listing was corrected.',
+        data: { reportId: 'r1', eventId: 'e1' },
+      },
+    ]);
+  });
+
+  it.each([
+    ['EVENT_UPDATED', 'The listing was corrected.'],
+    ['EVENT_CANCELLED', 'The listing is now marked cancelled.'],
+    ['EVENT_UNPUBLISHED', 'The listing was removed.'],
+    ['EVENT_MERGED', 'This listing was combined with another listing for the same event.'],
+    ['ALREADY_FIXED', 'The listing had already been corrected.'],
+  ])('uses the %s copy', async (resolution, body) => {
+    useWorld({ mainRows: [{ ...row, resolution }] });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]?.body).toBe(body);
+  });
+
+  it('has copy for every resolution in the shared enum', async () => {
+    for (const resolution of REPORT_RESOLUTIONS) {
+      useWorld({ mainRows: [{ ...row, resolution }] });
+      await scanReportReviews();
+      expect(typeof insertedValues()[0]?.body).toBe('string');
+    }
+  });
+
+  it('uses the dismissed copy for a DISMISSED report with no resolution', async () => {
+    useWorld({ mainRows: [{ ...row, status: 'DISMISSED', resolution: null }] });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]).toMatchObject({
+      body: "We reviewed the listing and didn't make any changes.",
+      data: { reportId: 'r1', eventId: 'e1' },
+    });
+  });
+
+  it('copies a merge auto-resolve like an admin resolve and never the consolidation note', async () => {
+    useWorld({
+      mainRows: [
+        {
+          ...row,
+          reason: 'DUPLICATE',
+          resolution: 'EVENT_MERGED',
+          resolutionNote: 'Consolidated after event merge',
+        },
+      ],
+    });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]?.body).toBe('The duplicate listings were combined into one.');
+    expect(JSON.stringify(insertedValues())).not.toContain('Consolidated');
+  });
+
+  it.each(['SPAM', 'SCAM', 'INAPPROPRIATE'])(
+    'uses the generic title and names no listing for %s',
+    async (reason) => {
+      useWorld({ mainRows: [{ ...row, reason, snapshotTitle: 'Free crypto giveaway' }] });
+
+      await scanReportReviews();
+
+      const [value] = insertedValues();
+      expect(value?.title).toBe('Thanks for your report');
+      expect(JSON.stringify(value)).not.toContain('Free crypto giveaway');
+    },
+  );
+
+  it('uses the generic title for an OTHER report closed as EVENT_UNPUBLISHED', async () => {
+    useWorld({
+      mainRows: [
+        { ...row, reason: 'OTHER', resolution: 'EVENT_UNPUBLISHED', snapshotTitle: 'Free crypto' },
+      ],
+    });
+
+    await scanReportReviews();
+
+    const [value] = insertedValues();
+    expect(value?.title).toBe('Thanks for your report');
+    expect(JSON.stringify(value)).not.toContain('Free crypto');
+  });
+
+  it('uses the generic title when another report on the event is severe', async () => {
+    useWorld({
+      mainRows: [{ ...row, reason: 'DUPLICATE', snapshotTitle: 'Scam show' }],
+      severeEventIds: ['e1'],
+    });
+
+    await scanReportReviews();
+
+    const [value] = insertedValues();
+    expect(value?.title).toBe('Thanks for your report');
+    expect(JSON.stringify(value)).not.toContain('Scam show');
+  });
+
+  it('orders the window scan by report id', async () => {
+    useWorld({ mainRows: [] });
+
+    await scanReportReviews();
+
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === eventReports);
+    expect(select?.steps.some((step) => step.name === 'orderBy')).toBe(true);
+  });
+
+  it('looks up severe siblings by the window events and the three severe reasons', async () => {
+    useWorld({
+      mainRows: [row, { ...row, reportId: 'r2', eventId: 'e2' }, { ...row, reportId: 'r3' }],
+    });
+
+    await scanReportReviews();
+
+    const selects = ops.filter((op) => op.root === 'select' && tableOf(op) === eventReports);
+    expect(selects).toHaveLength(2);
+    const where = whereOf(selects[1], dialect);
+    expect(where.sql).toContain('"event_reports"."event_id" in');
+    expect(where.sql).toContain('"event_reports"."reason" in');
+    expect(where.params).toEqual(['e1', 'e2', 'SPAM', 'SCAM', 'INAPPROPRIATE']);
+  });
+
+  // Routes db.transaction through the fake, capturing its config and which ops ran on the tx object.
+  function captureTransaction(): { configs: unknown[]; txOps: RecordedOp[] } {
+    const configs: unknown[] = [];
+    const txOps: RecordedOp[] = [];
+    vi.mocked(db.transaction).mockImplementation((async (
+      cb: (tx: unknown) => unknown,
+      config: unknown,
+    ) => {
+      configs.push(config);
+      return cb({
+        select: (...args: unknown[]) => {
+          const chain = (db.select as unknown as (...a: unknown[]) => unknown)(...args);
+          txOps.push(ops[ops.length - 1] as RecordedOp);
+          return chain;
+        },
+      });
+    }) as never);
+    return { configs, txOps };
+  }
+
+  it('runs both event_reports reads on one repeatable-read, read-only transaction', async () => {
+    useWorld({ mainRows: [row] });
+    const { configs, txOps } = captureTransaction();
+
+    await scanReportReviews();
+
+    expect(configs).toEqual([{ isolationLevel: 'repeatable read', accessMode: 'read only' }]);
+    expect(txOps).toHaveLength(2);
+    expect(txOps.every((op) => tableOf(op) === eventReports)).toBe(true);
+    // Preferences are read outside it.
+    const prefsOp = ops.find(
+      (op) => op.root === 'select' && tableOf(op) === notificationPreferences,
+    );
+    expect(prefsOp).toBeDefined();
+    expect(txOps).not.toContain(prefsOp);
+  });
+
+  it('throws and notifies nobody when the severe lookup fails', async () => {
+    useWorld({ mainRows: [row] });
+    const real = vi.mocked(db.select).getMockImplementation() as (...a: unknown[]) => unknown;
+    let selects = 0;
+    vi.mocked(db.select).mockImplementation(((...args: unknown[]) => {
+      selects += 1;
+      if (selects === 2) throw new Error('severe lookup failed');
+      return real(...args);
+    }) as never);
+    captureTransaction();
+
+    await expect(scanReportReviews()).rejects.toThrow('severe lookup failed');
+
+    expect(insertOp()).toBeUndefined();
+    expect(ops.some((op) => op.root === 'select' && tableOf(op) === notificationPreferences)).toBe(
+      false,
+    );
+  });
+
+  it('looks up 1,001 distinct events in chunks of 1,000 and 1', async () => {
+    const mainRows = Array.from({ length: 1001 }, (_, i) => ({
+      ...row,
+      reportId: `r${i}`,
+      eventId: `e${i}`,
+    }));
+    useWorld({ mainRows });
+
+    await scanReportReviews();
+
+    const lookups = ops
+      .filter((op) => op.root === 'select' && tableOf(op) === eventReports)
+      .slice(1);
+    expect(lookups).toHaveLength(2);
+    const params = lookups.map((op) => whereOf(op, dialect).params);
+    expect(params[0]).toHaveLength(1000 + 3);
+    expect(params[1]).toEqual(['e1000', 'SPAM', 'SCAM', 'INAPPROPRIATE']);
+    expect(params[0]?.slice(-3)).toEqual(['SPAM', 'SCAM', 'INAPPROPRIATE']);
+  });
+
+  it('does not look up severe siblings when the window is empty', async () => {
+    useWorld({ mainRows: [] });
+
+    await scanReportReviews();
+
+    expect(ops.filter((op) => op.root === 'select' && tableOf(op) === eventReports)).toHaveLength(
+      1,
+    );
+  });
+
+  it('uses the generic title for a whitespace-only snapshot title', async () => {
+    useWorld({ mainRows: [{ ...row, snapshotTitle: '   ' }] });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]?.title).toBe('Thanks for your report');
+  });
+
+  it('skips a RESOLVED report with no resolution', async () => {
+    useWorld({ mainRows: [{ ...row, resolution: null }] });
+
+    expect(await scanReportReviews()).toBe(0);
+    expect(insertOp()).toBeUndefined();
+  });
+
+  it('uses the generic title when the snapshot has no title', async () => {
+    useWorld({ mainRows: [{ ...row, snapshotTitle: null }] });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]?.title).toBe('Thanks for your report');
+  });
+
+  it('never selects or copies the admin note or the reviewer', async () => {
+    useWorld({ mainRows: [row] });
+
+    await scanReportReviews();
+
+    expect(JSON.stringify(insertedValues())).not.toContain('internal note');
+    expect(JSON.stringify(insertedValues())).not.toContain('admin-1');
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === eventReports);
+    const keys = selectedKeys(select as RecordedOp);
+    expect(keys).not.toContain('resolutionNote');
+    expect(keys).not.toContain('reviewedBy');
+  });
+
+  it('takes the key from the builder', async () => {
+    useWorld({ mainRows: [row] });
+
+    await scanReportReviews();
+
+    expect(insertedValues()[0]?.dedupKey).toBe(
+      dedupKeys.REPORT_REVIEWED({ reportId: 'r1' }).dedupKey,
+    );
+  });
+
+  it('queries RESOLVED and DISMISSED rows over a literal 24 hour window, bounded by now()', async () => {
+    useWorld({ mainRows: [] });
+
+    await scanReportReviews();
+
+    const select = ops.find((op) => op.root === 'select' && tableOf(op) === eventReports);
+    const where = whereOf(select, dialect);
+    expect(where.sql).toContain("interval '24 hours'");
+    expect(where.sql).toContain('"event_reports"."reviewed_at" >= now()');
+    expect(where.sql).toContain('"event_reports"."reviewed_at" <= now()');
+    expect(where.params).toEqual(['RESOLVED', 'DISMISSED']);
+  });
+
+  it('skips a reporter who turned reportUpdates off but still notifies an opted-in one', async () => {
+    const prefs = {
+      eventTomorrow: true,
+      eventCancelled: true,
+      eventRescheduled: true,
+      artistNewEvent: true,
+      submissionUpdates: true,
+    };
+    useWorld({
+      mainRows: [row, { ...row, userId: 'u2', reportId: 'r2' }],
+      prefsRows: [
+        { userId: 'u1', ...prefs, reportUpdates: false },
+        { userId: 'u2', ...prefs, reportUpdates: true },
+      ],
+    });
+
+    const count = await scanReportReviews();
+
+    expect(count).toBe(1);
+    expect(insertedValues().map((v) => v.userId)).toEqual(['u2']);
+  });
+
+  it('notifies a reporter with no preferences row (default on)', async () => {
+    useWorld({ mainRows: [row], prefsRows: [] });
+
+    expect(await scanReportReviews()).toBe(1);
+  });
+
+  it('reports zero when the key already exists', async () => {
+    useWorld({ mainRows: [row], conflictingKeys: ['REPORT_REVIEWED:r1'] });
+
+    expect(await scanReportReviews()).toBe(0);
   });
 });

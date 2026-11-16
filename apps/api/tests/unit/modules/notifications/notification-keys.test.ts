@@ -66,6 +66,12 @@ describe('dedupKeys', () => {
       dedupKey: 'PROMOTER_APPLICATION_REJECTED:a1',
     });
   });
+  it('builds REPORT_REVIEWED from the report id', () => {
+    expect(dedupKeys.REPORT_REVIEWED({ reportId: 'r1' })).toEqual({
+      type: 'REPORT_REVIEWED',
+      dedupKey: 'REPORT_REVIEWED:r1',
+    });
+  });
   it('has exactly one builder per notification type', () => {
     expect(Object.keys(dedupKeys).sort()).toEqual([...NOTIFICATION_TYPES].sort());
   });

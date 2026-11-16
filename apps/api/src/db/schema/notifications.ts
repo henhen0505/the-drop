@@ -44,6 +44,7 @@ export const notificationPreferences = pgTable('notification_preferences', {
   eventRescheduled: boolean('event_rescheduled').notNull().default(true),
   artistNewEvent: boolean('artist_new_event').notNull().default(true),
   submissionUpdates: boolean('submission_updates').notNull().default(true),
+  reportUpdates: boolean('report_updates').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -36,5 +36,6 @@ export const updateNotificationPrefsSchema = {
     eventRescheduled: z.boolean().optional(),
     artistNewEvent: z.boolean().optional(),
     submissionUpdates: z.boolean().optional(),
+    reportUpdates: z.boolean().optional(),
   }),
 };

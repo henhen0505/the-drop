@@ -1,14 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../src/db/client', () => ({
-  db: { select: vi.fn(), update: vi.fn() },
+  db: { select: vi.fn(), update: vi.fn(), insert: vi.fn() },
 }));
 
 import { db } from '../../../../src/db/client';
 import { users } from '../../../../src/db/schema/users';
-import { updateProfile } from '../../../../src/modules/users/user.service';
+import { notificationPreferences } from '../../../../src/db/schema/notifications';
+import {
+  getNotificationPreferences,
+  updateNotificationPreferences,
+  updateProfile,
+} from '../../../../src/modules/users/user.service';
 import { NotFoundError } from '../../../../src/utils/errors';
-import { createFakeTx, stepArg, updatesOf, type RecordedOp } from '../../../helpers/fake-db';
+import {
+  createFakeTx,
+  insertsInto,
+  stepArg,
+  updatesOf,
+  type RecordedOp,
+} from '../../../helpers/fake-db';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -18,7 +29,7 @@ function useFakeDb(results: unknown[]): void {
   const fake = createFakeTx(results);
   ops = fake.ops;
   const target = fake.tx as unknown as Record<string, (...args: unknown[]) => unknown>;
-  for (const method of ['select', 'update'] as const) {
+  for (const method of ['select', 'update', 'insert'] as const) {
     vi.mocked(db[method]).mockImplementation(((...args: unknown[]) =>
       target[method]?.(...args)) as never);
   }
@@ -174,5 +185,47 @@ describe('updateProfile coordinate resolution', () => {
     expect(profile).not.toHaveProperty('preferredLatitude');
     expect(profile).not.toHaveProperty('preferredLongitude');
     expect(profile.preferredCity).toBe('Brooklyn');
+  });
+});
+
+describe('notification preferences reportUpdates', () => {
+  const prefsRow = {
+    eventTomorrow: true,
+    eventCancelled: true,
+    eventRescheduled: true,
+    artistNewEvent: true,
+    submissionUpdates: true,
+    reportUpdates: true,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns reportUpdates from an existing row', async () => {
+    useFakeDb([[{ ...prefsRow, reportUpdates: false }]]);
+
+    expect((await getNotificationPreferences(USER_ID)).reportUpdates).toBe(false);
+  });
+
+  it('returns the column default (true) when it creates the row', async () => {
+    useFakeDb([[], [prefsRow]]);
+
+    const result = await getNotificationPreferences(USER_ID);
+
+    expect(result.reportUpdates).toBe(true);
+    expect(stepArg(insertsInto(ops, notificationPreferences)[0]!, 'values')).toEqual({
+      userId: USER_ID,
+    });
+  });
+
+  it('upserts reportUpdates and returns it', async () => {
+    useFakeDb([[{ ...prefsRow, reportUpdates: false }]]);
+
+    const result = await updateNotificationPreferences(USER_ID, { reportUpdates: false });
+
+    expect(result).toEqual({ ...prefsRow, reportUpdates: false });
+    const [insert] = insertsInto(ops, notificationPreferences);
+    expect(stepArg(insert!, 'values')).toEqual({ userId: USER_ID, reportUpdates: false });
   });
 });

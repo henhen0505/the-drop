@@ -87,4 +87,9 @@ export const dedupKeys = {
     type: 'PROMOTER_APPLICATION_REJECTED',
     dedupKey: `PROMOTER_APPLICATION_REJECTED:${p.applicationId}`,
   }),
+  // A report is closed once (status moves OPEN -> RESOLVED/DISMISSED, never back), so the id alone is unique.
+  REPORT_REVIEWED: (p: { reportId: string }): Keyed<'REPORT_REVIEWED'> => ({
+    type: 'REPORT_REVIEWED',
+    dedupKey: `REPORT_REVIEWED:${p.reportId}`,
+  }),
 } satisfies Record<NotificationType, (payload: never) => Keyed<NotificationType>>;
