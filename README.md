@@ -104,15 +104,15 @@ REALDB_DATABASE_URL=postgresql://user:pw@127.0.0.1:55432/thedrop_test npm run te
 
 ## Tests
 
-2,449 tests (2,067 backend, 382 frontend), all passing, plus a 217-test real-Postgres lane described below. Both suites use Vitest.
+2,560 tests (2,067 backend, 493 frontend), all passing, plus a 217-test real-Postgres lane described below. Both suites use Vitest.
 
 ```
 @the-drop/api   125 test files   2067 tests
-@the-drop/web    46 test files    382 tests
+@the-drop/web    50 test files    493 tests
 ```
 
 Nearly all tests run against **mocked dependencies** -- a fake Drizzle transaction object for the backend, axios-mock-adapter for the frontend. This is standard for unit/integration tests but does not prove the system works end-to-end against real infrastructure.
 
 The dedup pipeline, schema migrations 0000-0004 (2026-09-22), auth flow, full-text search, autocomplete, admin merge, and audit logging have been separately verified against a real running PostgreSQL instance. Two real bugs (port collision with a native Postgres install, a JWT_SECRET placeholder failing config validation) were found only through that live verification -- mocked tests could not have caught either.
 
-A separate real-Postgres lane (`apps/api/tests/realdb`, 217 tests) covers what mocks can't: concurrent refresh-token rotation, the dedup engine's venue timezone/coordinate SQL and row lock, and agreement between the app's local-date logic and Postgres `AT TIME ZONE` across DST. The CI test job applies all migrations to a PostgreSQL 16 service and runs it, failing if any test is skipped. Outside CI the lane refuses ports 5432-5434, and it always refuses a database whose name lacks `test`, so it can't touch a developer's local databases. It was last run locally against PostgreSQL 16 on 2026-11-15.
+A separate real-Postgres lane (`apps/api/tests/realdb`, 217 tests) covers what mocks can't: concurrent refresh-token rotation, the dedup engine's venue timezone/coordinate SQL and row lock, agreement between the app's local-date logic and Postgres `AT TIME ZONE` across DST, and the report paths: row locks and deadlock handling between report writes, event merges and deletes, and the report-reviewed notification scan. The CI test job applies all migrations to a PostgreSQL 16 service and runs it, failing if any test is skipped. Outside CI the lane refuses ports 5432-5434, and it always refuses a database whose name lacks `test`, so it can't touch a developer's local databases. It was last run locally against PostgreSQL 16 on 2026-11-15.
