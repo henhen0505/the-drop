@@ -42,12 +42,10 @@ export default function Welcome() {
 
   return (
     <div className={styles.page}>
-      {/* COPY: placeholder, Henry writes final */}
       <h1 className={styles.title}>Welcome to The Drop</h1>
-      {/* COPY: placeholder, Henry writes final */}
       <p className={styles.intro}>
-        Pick the genres you like and we will use them to suggest events. You can change this later
-        in your profile.
+        Pick a few genres you like and we&apos;ll use them to suggest events. You can skip this and
+        change it any time in your profile.
       </p>
 
       {isGenreTreeLoading || isGenrePrefsLoading ? (
@@ -84,6 +82,7 @@ export default function Welcome() {
         </button>
       </div>
 
+      <Link to="/guides">First rave? Read the guides</Link>
       <Link to="/profile">Set your city in Profile</Link>
     </div>
   );

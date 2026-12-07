@@ -31,6 +31,9 @@ export default function Home() {
           <Link to="/events" className={styles.heroCta}>
             Browse events
           </Link>
+          <Link to="/guides" className={styles.heroSecondary}>
+            First rave? Start here
+          </Link>
         </section>
       )}
 

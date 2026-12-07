@@ -35,6 +35,9 @@ export function MobileNav({ isOpen, onClose }: MobileNavProps) {
           <Link to="/events" onClick={onClose}>
             Discover
           </Link>
+          <Link to="/guides" onClick={onClose}>
+            Guides
+          </Link>
           {isAuthenticated && (
             <>
               <Link to="/my-raves" onClick={onClose}>

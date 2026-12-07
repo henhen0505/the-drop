@@ -8,7 +8,10 @@ import { SearchBar } from '../search/SearchBar';
 import { MobileNav } from './MobileNav';
 import styles from './Header.module.css';
 
-const NAV_LINKS = [{ to: '/events', label: 'Discover' }];
+const NAV_LINKS = [
+  { to: '/events', label: 'Discover' },
+  { to: '/guides', label: 'Guides' },
+];
 
 export function Header() {
   const { user, isAuthenticated, logout } = useAuth();

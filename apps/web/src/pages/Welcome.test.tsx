@@ -64,6 +64,15 @@ describe('Welcome', () => {
     );
   });
 
+  it('links first-timers to the guides', async () => {
+    renderWelcome();
+    await screen.findByRole('checkbox', { name: 'Deep House' });
+    expect(screen.getByRole('link', { name: 'First rave? Read the guides' })).toHaveAttribute(
+      'href',
+      '/guides',
+    );
+  });
+
   it('saves the selection with a PUT, then navigates home', async () => {
     apiMock.onPut('/users/me/genre-preferences').reply(200, { data: [] });
     renderWelcome();
