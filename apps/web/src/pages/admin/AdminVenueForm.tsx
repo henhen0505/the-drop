@@ -66,6 +66,15 @@ function emptyForm(): FormState {
   };
 }
 
+/** String() writes magnitudes below 1e-6 as "1e-7", which the coordinate pattern rejects. */
+function plainDecimal(value: number): string {
+  const text = String(value);
+  const match = /^(-?)(\d)(?:\.(\d+))?e-(\d+)$/.exec(text);
+  if (!match) return text;
+  const [, sign = '', digit = '', fraction = '', exponent = '0'] = match;
+  return `${sign}0.${'0'.repeat(Number(exponent) - 1)}${digit}${fraction}`;
+}
+
 function stateFromVenue(venue: AdminVenueDetail): FormState {
   return {
     name: venue.name,
@@ -75,8 +84,8 @@ function stateFromVenue(venue: AdminVenueDetail): FormState {
     state: venue.state ?? '',
     country: venue.country,
     postalCode: venue.postalCode ?? '',
-    latitude: venue.latitude === null ? '' : String(venue.latitude),
-    longitude: venue.longitude === null ? '' : String(venue.longitude),
+    latitude: venue.latitude === null ? '' : plainDecimal(venue.latitude),
+    longitude: venue.longitude === null ? '' : plainDecimal(venue.longitude),
     timezone: venue.timezone ?? '',
     capacity: venue.capacity === null ? '' : String(venue.capacity),
     venueType: venue.venueType ?? '',
@@ -270,6 +279,8 @@ function AdminVenueFormInner() {
     data: existing,
     isLoading: isLoadingExisting,
     isFetchedAfterMount,
+    isFetching: isFetchingExisting,
+    error: loadError,
     refetch: refetchExisting,
   } = useAdminVenue(id);
   const {
@@ -311,6 +322,22 @@ function AdminVenueFormInner() {
   }, [existing, isFetchedAfterMount, snapshot]);
 
   if (isEdit && !snapshot && !isLoadingExisting && !existing) {
+    // A disabled query (non-UUID id) has no error; only a 404 means the venue is gone.
+    if (loadError && !(loadError instanceof ApiRequestError && loadError.status === 404)) {
+      return (
+        <div>
+          <EmptyState title="Couldn't load this venue" description="Please try again." />
+          <button
+            type="button"
+            className={styles.secondaryButton}
+            onClick={() => void refetchExisting()}
+            disabled={isFetchingExisting}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
     return <EmptyState title="Venue not found" description="It may have been deleted." />;
   }
   if (isEdit && !snapshot) {
@@ -376,11 +403,17 @@ function AdminVenueFormInner() {
       setForm(next);
       setSnapshot({ venue: fresh, fields: freshFields });
       confirmedRisks.current = null;
-      setConflicts(clashing);
+      // Latitude and longitude are one location: a conflict on either marks both.
+      const conflictKeys = clashing.some((key) => key === 'latitude' || key === 'longitude')
+        ? (Object.keys(freshFields) as FieldKey[]).filter(
+            (key) => clashing.includes(key) || key === 'latitude' || key === 'longitude',
+          )
+        : clashing;
+      setConflicts(conflictKeys);
       setNotice(
         'This venue changed since you opened it (a sync or another admin). Your edits are kept on top of the latest version. Review them, then save again.' +
-          (clashing.length > 0
-            ? ` Also changed on the server, and highlighted: ${clashing.map((key) => FIELD_LABELS[key]).join(', ')}. Saving replaces the server's value with yours.`
+          (conflictKeys.length > 0
+            ? ` Also changed on the server, and highlighted: ${conflictKeys.map((key) => FIELD_LABELS[key]).join(', ')}. Saving replaces the server's value with yours.`
             : ''),
       );
     } finally {
@@ -581,6 +614,9 @@ function AdminVenueFormInner() {
               Changing the city changes which incoming records are matched against this venue's
               events. A new Ticketmaster event that still uses the old spelling will no longer see
               this venue's existing events as possible duplicates.
+              {venue && venue.ticketmasterId === null
+                ? ' This venue has no Ticketmaster ID, so a new Ticketmaster venue with a different city spelling from the one you set can create a second copy of this venue.'
+                : ''}
             </p>
           )}
           {textField('state', { maxLength: 2, hint: 'Two letters, e.g. NY.' })}

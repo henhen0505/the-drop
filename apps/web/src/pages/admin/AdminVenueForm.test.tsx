@@ -464,10 +464,47 @@ describe('AdminVenueForm', () => {
       change('City', 'New York');
 
       expect(screen.getByText(/Changing the city/)).toHaveTextContent(/old spelling/i);
+      expect(screen.getByText(/Changing the city/)).not.toHaveTextContent(/second copy/i);
+    });
+
+    it('adds the duplicate-venue risk to a city change for a venue without a Ticketmaster id', async () => {
+      apiMock.onGet(URL).reply(200, { data: detail({ ticketmasterId: null }) });
+      await openEdit();
+
+      change('City', 'New York');
+
+      expect(screen.getByText(/Changing the city/)).toHaveTextContent(
+        /no Ticketmaster ID.*second copy of this venue/i,
+      );
     });
   });
 
   describe('coordinates', () => {
+    it('edits a venue whose coordinates are below 1e-6 and sends plain numbers', async () => {
+      apiMock.onGet(URL).reply(200, { data: detail({ latitude: 1.5e-7, longitude: -2e-8 }) });
+      apiMock.onPatch(URL).reply(200, { data: detail() });
+      await openEdit();
+
+      expect(labelled('Latitude').value).toBe('0.00000015');
+      expect(labelled('Longitude').value).toBe('-0.00000002');
+      change('Venue type', 'Indoor');
+      save();
+      await waitFor(() => expect(apiMock.history.patch).toHaveLength(1));
+      expect(patchBody()).toEqual({ venueType: 'Indoor', expectedUpdatedAt: MICROS });
+    });
+
+    it('sends a changed sub-1e-6 coordinate as a plain number', async () => {
+      apiMock.onGet(URL).reply(200, { data: detail({ latitude: 1.5e-7, longitude: -2e-8 }) });
+      apiMock.onPatch(URL).reply(200, { data: detail() });
+      await openEdit();
+
+      change('Latitude', '0.0000003');
+      save();
+
+      await waitFor(() => expect(apiMock.history.patch).toHaveLength(1));
+      expect(patchBody()).toEqual({ latitude: 3e-7, expectedUpdatedAt: MICROS });
+    });
+
     it('rejects clearing only one coordinate', async () => {
       apiMock.onGet(URL).reply(200, { data: detail() });
       await openEdit();
@@ -568,6 +605,26 @@ describe('AdminVenueForm', () => {
       change('Address', 'Server address');
       save();
       await screen.findByText('No changes to save.');
+    });
+
+    it('highlights latitude and longitude together when only one conflicts', async () => {
+      apiMock
+        .onGet(URL)
+        .replyOnce(200, { data: detail() })
+        .onGet(URL)
+        .reply(200, { data: detail({ latitude: 41.5, updatedAt: MICROS_2 }) });
+      apiMock.onPatch(URL).reply(409, staleReply());
+      await openEdit();
+
+      change('Latitude', '40.1');
+      change('Longitude', '-73.1');
+      save();
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        /highlighted: Latitude, Longitude/,
+      );
+      expect(labelled('Latitude').closest('div[class*="conflict"]')).not.toBeNull();
+      expect(labelled('Longitude').closest('div[class*="conflict"]')).not.toBeNull();
     });
 
     it('survives two STALEs in a row, rebasing onto each fresh token', async () => {
@@ -932,6 +989,28 @@ describe('AdminVenueForm', () => {
   });
 
   describe('route handling', () => {
+    it('shows not-found for a 404', async () => {
+      apiMock.onGet(URL).reply(404, { error: { code: 'NOT_FOUND', message: 'Venue not found' } });
+      renderAt(`/admin/venues/${VENUE_ID}/edit`);
+
+      await screen.findByText('Venue not found');
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    });
+
+    it('offers a retry instead of not-found when the load fails for another reason', async () => {
+      apiMock
+        .onGet(URL)
+        .replyOnce(500, { error: { code: 'INTERNAL', message: 'boom' } })
+        .onGet(URL)
+        .reply(200, { data: detail() });
+      renderAt(`/admin/venues/${VENUE_ID}/edit`);
+
+      await screen.findByText("Couldn't load this venue");
+      expect(screen.queryByText('Venue not found')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByDisplayValue('Brooklyn Mirage');
+    });
+
     it('shows not-found for an id that is not a UUID, without calling the API', async () => {
       renderAt('/admin/venues/not-a-uuid/edit');
 
