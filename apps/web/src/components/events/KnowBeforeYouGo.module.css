@@ -1,0 +1,65 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.heading {
+  font-size: var(--font-size-lg);
+}
+
+.region {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.regionHeading {
+  font-size: var(--font-size-base);
+}
+
+.facts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+}
+
+.value {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.notListed {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.provenance {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.guideLinks {
+  margin: 0;
+  padding-left: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

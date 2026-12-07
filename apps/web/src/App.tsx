@@ -19,6 +19,8 @@ import AdminVenues from './pages/admin/AdminVenues';
 import ArtistProfile from './pages/ArtistProfile';
 import EventDetail from './pages/EventDetail';
 import EventDiscovery from './pages/EventDiscovery';
+import GuidePage from './pages/GuidePage';
+import Guides from './pages/Guides';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import MyRaves from './pages/MyRaves';
@@ -31,6 +33,7 @@ import Register from './pages/Register';
 import SearchResults from './pages/SearchResults';
 import SubmitEvent from './pages/SubmitEvent';
 import VenueProfile from './pages/VenueProfile';
+import Welcome from './pages/Welcome';
 
 function App() {
   return (
@@ -42,6 +45,8 @@ function App() {
         <Route path="events" element={<EventDiscovery />} />
         <Route path="events/:slug" element={<EventDetail />} />
         <Route path="search" element={<SearchResults />} />
+        <Route path="guides" element={<Guides />} />
+        <Route path="guides/:slug" element={<GuidePage />} />
         <Route path="artists/:slug" element={<ArtistProfile />} />
         <Route path="venues/:slug" element={<VenueProfile />} />
         <Route
@@ -81,6 +86,14 @@ function App() {
           element={
             <ProtectedRoute>
               <PromoterApply />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="welcome"
+          element={
+            <ProtectedRoute>
+              <Welcome />
             </ProtectedRoute>
           }
         />

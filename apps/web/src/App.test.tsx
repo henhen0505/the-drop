@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +7,16 @@ import App from './App';
 import { AuthProvider } from './store/auth';
 import { apiClient, refreshClient } from './services/api';
 import { clearTokens } from './services/token-store';
+
+vi.mock('./content/guides', async () => {
+  const { FIXTURE_GUIDES } = await import('./content/guides/guides.fixtures');
+  const actual = await vi.importActual<typeof import('./content/guides')>('./content/guides');
+  return {
+    GUIDES: FIXTURE_GUIDES,
+    getGuide: (slug: string) => FIXTURE_GUIDES.find((guide) => guide.slug === slug),
+    guidesByCategory: () => actual.guidesByCategory(FIXTURE_GUIDES),
+  };
+});
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({
@@ -108,6 +118,24 @@ describe('App routing', () => {
     expect(await screen.findByText('No results found')).toBeInTheDocument();
   });
 
+  it('shows the guides index at /guides', async () => {
+    renderAt('/guides');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Guides' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Fixture: getting in' })).toBeInTheDocument();
+  });
+
+  it('shows a guide at /guides/:slug', async () => {
+    renderAt('/guides/entry-and-security');
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Fixture: getting in' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the 404 page for an unknown guide slug', async () => {
+    renderAt('/guides/does-not-exist');
+    expect(await screen.findByText('404')).toBeInTheDocument();
+  });
+
   it('shows a 404 page for an unmatched route', async () => {
     renderAt('/this-route-does-not-exist');
     expect(await screen.findByText('404')).toBeInTheDocument();
@@ -184,6 +212,11 @@ describe('App routing', () => {
 
   it('redirects /profile to /login when signed out', async () => {
     renderAt('/profile');
+    expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument();
+  });
+
+  it('redirects /welcome to /login when signed out', async () => {
+    renderAt('/welcome');
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument();
   });
 });

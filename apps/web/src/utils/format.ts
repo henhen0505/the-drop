@@ -50,3 +50,18 @@ export function formatRelativeTime(dateString: string): string {
 
   return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
 }
+
+const DOOR_TIME = /^(\d{1,2}):(\d{2})(?::\d{2})?$/;
+
+/** Formats a venue-local door time ("21:00:00" or "21:00") as "9:00 PM".
+ * No timezone conversion: the value is already venue-local. Input that
+ * isn't a valid time is returned unchanged. */
+export function formatDoorTime(doorTime: string): string {
+  const match = DOOR_TIME.exec(doorTime);
+  if (!match) return doorTime;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return doorTime;
+  const period = hours < 12 ? 'AM' : 'PM';
+  return `${hours % 12 === 0 ? 12 : hours % 12}:${match[2]} ${period}`;
+}

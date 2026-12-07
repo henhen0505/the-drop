@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { ArtistLineup } from '../components/events/ArtistLineup';
 import { EventStateToggle } from '../components/events/EventStateToggle';
+import { KnowBeforeYouGo } from '../components/events/KnowBeforeYouGo';
 import { ReportListingButton } from '../components/events/ReportListingButton';
 import { SimilarEvents } from '../components/events/SimilarEvents';
 import { TicketLinkList } from '../components/events/TicketLinkList';
@@ -8,18 +9,8 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useEventDetail } from '../hooks/useEventDetail';
 import { ApiRequestError } from '../services/api';
-import { formatEventDateTime } from '../utils/format';
+import { formatDoorTime, formatEventDateTime } from '../utils/format';
 import styles from './EventDetail.module.css';
-
-const POLICY_SECTIONS: {
-  key: 'reentryPolicy' | 'bagPolicy' | 'prohibitedItems' | 'dressCode';
-  label: string;
-}[] = [
-  { key: 'reentryPolicy', label: 'Re-entry Policy' },
-  { key: 'bagPolicy', label: 'Bag Policy' },
-  { key: 'prohibitedItems', label: 'Prohibited Items' },
-  { key: 'dressCode', label: 'Dress Code' },
-];
 
 export default function EventDetail() {
   const { slug } = useParams<{ slug: string }>();
@@ -71,7 +62,7 @@ export default function EventDetail() {
         {event.doorTime && (
           <div className={styles.keyInfoItem}>
             <span className={styles.keyInfoLabel}>Doors</span>
-            <span>{event.doorTime.slice(0, 5)}</span>
+            <span>{formatDoorTime(event.doorTime)}</span>
           </div>
         )}
         {event.ageRestriction && (
@@ -118,12 +109,7 @@ export default function EventDetail() {
         <TicketLinkList ticketLinks={event.ticketLinks} />
       </section>
 
-      {POLICY_SECTIONS.filter((policy) => event[policy.key]).map((policy) => (
-        <section key={policy.key} className={styles.section}>
-          <h2 className={styles.sectionHeading}>{policy.label}</h2>
-          <p className={styles.description}>{event[policy.key]}</p>
-        </section>
-      ))}
+      <KnowBeforeYouGo event={event} />
 
       <SimilarEvents eventId={event.id} />
     </div>

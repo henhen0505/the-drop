@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { ApiRequestError } from '../services/api';
 import styles from './AuthForm.module.css';
@@ -11,6 +11,7 @@ const PASSWORD_MAX_LENGTH = 72;
 export default function Register() {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +26,7 @@ export default function Register() {
 
     try {
       await register(email, password, displayName);
-      navigate('/', { replace: true });
+      navigate('/welcome', { replace: true, state: { from: location.state?.from } });
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setError(
