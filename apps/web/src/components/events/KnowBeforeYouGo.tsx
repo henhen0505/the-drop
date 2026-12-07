@@ -11,12 +11,11 @@ interface KnowBeforeYouGoProps {
 
 export function KnowBeforeYouGo({ event }: KnowBeforeYouGoProps) {
   const headingId = useId();
-  const { hidden, rows, notListed } = buildKnowBeforeYouGo(event);
+  const { hidden, rows, notListed, guideSlugs } = buildKnowBeforeYouGo(event);
 
   if (hidden) return null;
 
   // Only link guides that exist; with an empty registry the whole region is omitted.
-  const guideSlugs = [...new Set(rows.map((row) => row.guideSlug))];
   const guides = guideSlugs.flatMap((slug) => getGuide(slug) ?? []);
   const hasGuides = GUIDES.length > 0;
 

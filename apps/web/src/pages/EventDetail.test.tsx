@@ -232,7 +232,36 @@ describe('EventDetail', () => {
       );
     });
 
-    it('still links the index when no row guide exists', async () => {
+    it('links every field guide for an event with nothing listed', async () => {
+      registry.guides = [
+        guide('age-and-id', 'Age and ID'),
+        guide('your-first-rave', 'Your first rave'),
+        guide('entry-and-security', 'Entry and security'),
+        guide('what-to-wear-and-bring', 'What to wear'),
+      ];
+      await renderEvent({
+        ageRestriction: null,
+        doorTime: null,
+        reentryPolicy: null,
+        bagPolicy: null,
+        prohibitedItems: null,
+        dressCode: null,
+        venue: null,
+      });
+      expect(
+        within(card())
+          .getAllByRole('link')
+          .map((link) => link.getAttribute('href')),
+      ).toEqual([
+        '/guides/age-and-id',
+        '/guides/your-first-rave',
+        '/guides/entry-and-security',
+        '/guides/what-to-wear-and-bring',
+        '/guides',
+      ]);
+    });
+
+    it('still links the index when no field guide exists', async () => {
       registry.guides = [guide('rave-glossary', 'Glossary')];
       await renderEvent();
       expect(

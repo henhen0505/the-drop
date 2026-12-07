@@ -64,26 +64,23 @@ describe('buildKnowBeforeYouGo', () => {
     expect(result.hidden).toBe(false);
     expect(result.notListed).toEqual([]);
     expect(result.rows).toEqual([
-      { key: 'age', label: 'Age', value: '21+', guideSlug: 'age-and-id' },
-      { key: 'doors', label: 'Door time', value: '9:00 PM', guideSlug: 'your-first-rave' },
-      { key: 'reentry', label: 'Re-entry', value: 'No re-entry', guideSlug: 'entry-and-security' },
+      { key: 'age', label: 'Age', value: '21+' },
+      { key: 'doors', label: 'Door time', value: '9:00 PM' },
+      { key: 'reentry', label: 'Re-entry', value: 'No re-entry' },
       {
         key: 'bag',
         label: 'Bag policy',
         value: 'Clear bags only',
-        guideSlug: 'entry-and-security',
       },
       {
         key: 'prohibited',
         label: 'Prohibited items',
         value: 'No outside drinks',
-        guideSlug: 'entry-and-security',
       },
       {
         key: 'dress',
         label: 'Dress code',
         value: 'Comfortable shoes',
-        guideSlug: 'what-to-wear-and-bring',
       },
     ]);
   });
@@ -125,7 +122,6 @@ describe('buildKnowBeforeYouGo', () => {
         key: 'age',
         label: 'Age',
         value: 'Not listed for this event. The Warehouse is usually 18+.',
-        guideSlug: 'age-and-id',
       },
     ]);
     expect(result.notListed).not.toContain('age');
@@ -147,6 +143,20 @@ describe('buildKnowBeforeYouGo', () => {
     const result = buildKnowBeforeYouGo(makeEvent({ venue: null }));
     expect(result.notListed).toContain('age');
     expect(result.rows.find((row) => row.key === 'age')).toBeUndefined();
+  });
+
+  it('lists the guide slugs for all six fields, deduplicated, in field order', () => {
+    const empty = buildKnowBeforeYouGo(makeEvent());
+    expect(empty.rows).toEqual([]);
+    expect(empty.guideSlugs).toEqual([
+      'age-and-id',
+      'your-first-rave',
+      'entry-and-security',
+      'what-to-wear-and-bring',
+    ]);
+    expect(buildKnowBeforeYouGo(makeEvent({ bagPolicy: 'Clear bags only' })).guideSlugs).toEqual(
+      empty.guideSlugs,
+    );
   });
 
   it('is hidden when CANCELLED', () => {

@@ -7,7 +7,6 @@ export interface KnowBeforeYouGoRow {
   key: KnowBeforeYouGoKey;
   label: string;
   value: string;
-  guideSlug: string;
 }
 
 export interface KnowBeforeYouGo {
@@ -15,6 +14,8 @@ export interface KnowBeforeYouGo {
   rows: KnowBeforeYouGoRow[];
   /** Lowercase names of fields with no value, for the "Not listed" line. */
   notListed: string[];
+  /** Guide slugs for all six fields, listed or not, deduplicated in field order. */
+  guideSlugs: string[];
 }
 
 function present(value: string | null): string | null {
@@ -78,9 +79,11 @@ export function buildKnowBeforeYouGo(event: EventDetail): KnowBeforeYouGo {
     if (field.value === null) {
       notListed.push(field.label.toLowerCase());
     } else {
-      rows.push({ ...field, value: field.value });
+      rows.push({ key: field.key, label: field.label, value: field.value });
     }
   }
 
-  return { hidden: event.status === 'CANCELLED', rows, notListed };
+  const guideSlugs = [...new Set(fields.map((field) => field.guideSlug))];
+
+  return { hidden: event.status === 'CANCELLED', rows, notListed, guideSlugs };
 }
