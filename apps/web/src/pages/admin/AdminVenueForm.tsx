@@ -8,8 +8,8 @@ import type {
 } from '@the-drop/types';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { FieldSourceBadge } from '../../components/admin/FieldSourceBadge';
+import { RecordLoadFailed } from '../../components/admin/RecordLoadFailed';
 import { VENUE_FIELD_LABELS } from '../../components/admin/venue-fields';
-import { EmptyState } from '../../components/ui/EmptyState';
 import { ExternalLink } from '../../components/ui/ExternalLink';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import {
@@ -322,23 +322,15 @@ function AdminVenueFormInner() {
   }, [existing, isFetchedAfterMount, snapshot]);
 
   if (isEdit && !snapshot && !isLoadingExisting && !existing) {
-    // A disabled query (non-UUID id) has no error; only a 404 means the venue is gone.
-    if (loadError && !(loadError instanceof ApiRequestError && loadError.status === 404)) {
-      return (
-        <div>
-          <EmptyState title="Couldn't load this venue" description="Please try again." />
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            onClick={() => void refetchExisting()}
-            disabled={isFetchingExisting}
-          >
-            Retry
-          </button>
-        </div>
-      );
-    }
-    return <EmptyState title="Venue not found" description="It may have been deleted." />;
+    return (
+      <RecordLoadFailed
+        error={loadError}
+        notFoundTitle="Venue not found"
+        loadErrorTitle="Couldn't load this venue"
+        onRetry={() => void refetchExisting()}
+        isRetrying={isFetchingExisting}
+      />
+    );
   }
   if (isEdit && !snapshot) {
     return <LoadingSpinner size="lg" />;

@@ -524,6 +524,28 @@ describe('AdminArtistForm', () => {
     const SECOND_ID = '22222222-2222-4222-8222-222222222222';
     const staleReply = (updatedAt = MICROS_2) => conflict({ reason: 'STALE', updatedAt });
 
+    it('shows not-found for a 404', async () => {
+      apiMock.onGet(URL).reply(404, { error: { code: 'NOT_FOUND', message: 'Artist not found' } });
+      renderAt(`/admin/artists/${ARTIST_ID}/edit`);
+
+      await screen.findByText('Artist not found');
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    });
+
+    it('offers a retry instead of not-found when the load fails for another reason', async () => {
+      apiMock
+        .onGet(URL)
+        .replyOnce(500, { error: { code: 'INTERNAL', message: 'boom' } })
+        .onGet(URL)
+        .reply(200, { data: detail() });
+      renderAt(`/admin/artists/${ARTIST_ID}/edit`);
+
+      await screen.findByText("Couldn't load this artist");
+      expect(screen.queryByText('Artist not found')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByDisplayValue('Rezz');
+    });
+
     it('shows not-found for an id that is not a UUID, without calling the API', async () => {
       renderAt('/admin/artists/not-a-uuid/edit');
 

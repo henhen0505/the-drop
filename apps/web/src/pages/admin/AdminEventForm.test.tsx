@@ -163,6 +163,30 @@ describe('AdminEventForm', () => {
     JSON.parse(apiMock.history.patch[index]?.data as string) as Record<string, unknown>;
 
   describe('edit', () => {
+    it('shows not-found for a 404', async () => {
+      apiMock
+        .onGet(`/admin/events/${EVENT_ID}`)
+        .reply(404, { error: { code: 'NOT_FOUND', message: 'Event not found' } });
+      renderAt(`/admin/events/${EVENT_ID}/edit`);
+
+      await screen.findByText('Event not found');
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    });
+
+    it('offers a retry instead of not-found when the load fails for another reason', async () => {
+      apiMock
+        .onGet(`/admin/events/${EVENT_ID}`)
+        .replyOnce(500, { error: { code: 'INTERNAL', message: 'boom' } })
+        .onGet(`/admin/events/${EVENT_ID}`)
+        .reply(200, { data: detail() });
+      renderAt(`/admin/events/${EVENT_ID}/edit`);
+
+      await screen.findByText("Couldn't load this event");
+      expect(screen.queryByText('Event not found')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByDisplayValue('Knock2 at the Mirage');
+    });
+
     it('does not call the API for an id that is not a UUID', () => {
       renderAt('/admin/events/not-a-uuid/edit');
 

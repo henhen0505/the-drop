@@ -12,7 +12,7 @@ import {
   LOCKABLE_FIELD_LABELS,
   lockableFieldLabel,
 } from '../../components/admin/lockable-artist-fields';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { RecordLoadFailed } from '../../components/admin/RecordLoadFailed';
 import { ExternalLink } from '../../components/ui/ExternalLink';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import {
@@ -223,6 +223,8 @@ function AdminArtistFormInner() {
     data: existing,
     isLoading: isLoadingExisting,
     isFetchedAfterMount,
+    isFetching: isFetchingExisting,
+    error: loadError,
     refetch: refetchExisting,
   } = useAdminArtist(id);
   const {
@@ -267,7 +269,15 @@ function AdminArtistFormInner() {
   }, [existing, isFetchedAfterMount, snapshot]);
 
   if (isEdit && !snapshot && !isLoadingExisting && !existing) {
-    return <EmptyState title="Artist not found" description="It may have been deleted." />;
+    return (
+      <RecordLoadFailed
+        error={loadError}
+        notFoundTitle="Artist not found"
+        loadErrorTitle="Couldn't load this artist"
+        onRetry={() => void refetchExisting()}
+        isRetrying={isFetchingExisting}
+      />
+    );
   }
   if (isEdit && !snapshot) {
     return <LoadingSpinner size="lg" />;

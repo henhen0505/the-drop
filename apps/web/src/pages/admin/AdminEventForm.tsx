@@ -6,6 +6,7 @@ import {
   type AdminArtistPickerValue,
 } from '../../components/admin/AdminArtistPicker';
 import { AdminGenrePicker } from '../../components/admin/AdminGenrePicker';
+import { RecordLoadFailed } from '../../components/admin/RecordLoadFailed';
 import { VenuePicker, type VenuePickerValue } from '../../components/submissions/VenuePicker';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
@@ -256,6 +257,8 @@ function AdminEventFormInner() {
     data: existing,
     isLoading: isLoadingExisting,
     isFetchedAfterMount,
+    isFetching: isFetchingExisting,
+    error: loadError,
     refetch: refetchExisting,
   } = useAdminEvent(id);
   const { mutate: createEvent, isPending: isCreating, error: createError } = useCreateEvent();
@@ -284,7 +287,15 @@ function AdminEventFormInner() {
   }, [existing, isFetchedAfterMount, snapshot]);
 
   if (isEdit && !snapshot && !isLoadingExisting && !existing) {
-    return <EmptyState title="Event not found" description="It may have been deleted." />;
+    return (
+      <RecordLoadFailed
+        error={loadError}
+        notFoundTitle="Event not found"
+        loadErrorTitle="Couldn't load this event"
+        onRetry={() => void refetchExisting()}
+        isRetrying={isFetchingExisting}
+      />
+    );
   }
   if (isEdit && !snapshot) {
     return <LoadingSpinner size="lg" />;
