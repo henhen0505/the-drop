@@ -1,155 +1,90 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitFor } from '@testing-library/react';
+import { AxiosError, CanceledError } from 'axios';
 import MockAdapter from 'axios-mock-adapter';
+import * as apiModule from './api';
 import {
   api,
   apiClient,
   ApiRequestError,
-  CSRF_HEADER,
-  CSRF_HEADER_VALUE,
-  refreshAccessToken,
-  refreshClient,
+  StaleSessionError,
+  type RefreshFailureClass,
 } from './api';
-import { clearTokens, getTokens, setTokens } from './token-store';
+import { errorBody, httpError, ok, requestConfig, type Hold } from '../test/fake-auth-server';
+import { REFRESH_LOCK, setupSessionHarness, type Tab } from '../test/tabs';
 
-// jsdom's window.location.assign is non-configurable, so it can't be
-// spied on directly with vi.spyOn -- replace the whole location object
-// for the duration of each test instead.
-const originalLocation = window.location;
+const h = setupSessionHarness();
 
-function stubLocationAssign() {
-  const assign = vi.fn();
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: { ...originalLocation, assign },
+/** Signs in through the API and starts the session in the tab's store, as the auth provider does. */
+async function session(tab: Tab, userId = 'a'): Promise<string> {
+  const response = await tab.api.apiClient.post<{ data: { accessToken: string } }>('/auth/login', {
+    email: `${userId}@x.com`,
+    password: 'pw',
   });
-  return assign;
+  const token = response.data.data.accessToken;
+  tab.store.beginSession(token, userId);
+  return token;
 }
 
-function restoreLocation() {
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: originalLocation,
-  });
+async function arrival(hold: Hold): Promise<void> {
+  await waitFor(() => expect(hold.isWaiting(), 'the held request was never sent').toBe(true));
 }
+
+const statuses = (tab: Tab, path: string) => tab.requests(path).map((r) => r.status);
 
 describe('apiClient 401 refresh-and-retry', () => {
-  let apiMock: MockAdapter;
-  let refreshMock: MockAdapter;
+  it('retries the original request once, with the refreshed token', async () => {
+    const tab = await h.openTab();
+    const first = await session(tab);
+    h.server.expireAccessTokens();
 
-  beforeEach(() => {
-    apiMock = new MockAdapter(apiClient);
-    refreshMock = new MockAdapter(refreshClient);
-    clearTokens();
+    const me = await tab.api.api.get<{ id: string }>('/users/me');
+
+    expect(me.id).toBe('a');
+    expect(statuses(tab, '/users/me')).toEqual([401, 200]);
+    const refreshed = tab.store.getAccessToken();
+    expect(refreshed).not.toBe(first);
+    expect(h.server.ownerOf(refreshed!)).toBe('a');
+    expect(tab.requests('/users/me')[1]!.bearer).toBe(refreshed);
   });
 
-  afterEach(() => {
-    apiMock.restore();
-    refreshMock.restore();
-    restoreLocation();
-    vi.restoreAllMocks();
+  it('ends the session and redirects to /login on a definitive refresh 401', async () => {
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.expireAccessTokens();
+    h.server.revokeAll('a');
+
+    await expect(tab.api.api.get('/users/me')).rejects.toBeInstanceOf(tab.api.ApiRequestError);
+
+    expect(statuses(tab, '/auth/refresh')).toEqual([401]);
+    expect(h.redirects).toEqual(['/login']);
+    expect(tab.store.getAccessToken()).toBeNull();
   });
 
-  it('retries the original request exactly once after a successful refresh', async () => {
-    setTokens({ accessToken: 'expired-token' });
+  it('shares one refresh between concurrent 401s', async () => {
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.expireAccessTokens();
 
-    let getCallCount = 0;
-    apiMock.onGet('/users/me').reply(() => {
-      getCallCount += 1;
-      const { accessToken } = getTokens();
-      if (accessToken !== 'fresh-token') {
-        return [
-          401,
-          { error: { code: 'UNAUTHORIZED', message: 'Invalid or expired access token' } },
-        ];
-      }
-      return [200, { data: { id: 'u1' } }];
-    });
+    await Promise.all([
+      tab.api.api.get('/users/me'),
+      tab.api.api.get('/users/me/genre-preferences'),
+    ]);
 
-    refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token' },
-    });
-
-    const result = await api.get('/users/me');
-
-    expect(result).toEqual({ id: 'u1' });
-    expect(getCallCount).toBe(2); // original 401 + one retry
-    expect(getTokens()).toEqual({ accessToken: 'fresh-token' });
-  });
-
-  it('redirects to /login and rejects once refresh also fails', async () => {
-    setTokens({ accessToken: 'expired-token' });
-
-    apiMock.onGet('/users/me').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Invalid or expired access token' },
-    });
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Refresh token expired' },
-    });
-
-    const assignSpy = stubLocationAssign();
-
-    await expect(api.get('/users/me')).rejects.toBeInstanceOf(ApiRequestError);
-
-    expect(assignSpy).toHaveBeenCalledWith('/login');
-    expect(getTokens()).toEqual({ accessToken: null });
-  });
-
-  it('shares a single refresh call across concurrent 401s (no duplicate refresh requests)', async () => {
-    setTokens({ accessToken: 'expired-token' });
-
-    let refreshCallCount = 0;
-    refreshMock.onPost('/auth/refresh').reply(() => {
-      refreshCallCount += 1;
-      return [200, { data: { accessToken: 'fresh-token' } }];
-    });
-
-    apiMock.onGet('/a').reply(() => {
-      const { accessToken } = getTokens();
-      return accessToken === 'fresh-token'
-        ? [200, { data: 'a' }]
-        : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }];
-    });
-    apiMock.onGet('/b').reply(() => {
-      const { accessToken } = getTokens();
-      return accessToken === 'fresh-token'
-        ? [200, { data: 'b' }]
-        : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }];
-    });
-
-    const [a, b] = await Promise.all([api.get('/a'), api.get('/b')]);
-
-    expect(a).toBe('a');
-    expect(b).toBe('b');
-    expect(refreshCallCount).toBe(1);
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
   });
 
   it('does not retry a second time if the retried request 401s again', async () => {
-    setTokens({ accessToken: 'expired-token' });
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.fault('/users/me', 401, 2);
 
-    let getCallCount = 0;
-    apiMock.onGet('/users/me').reply(() => {
-      getCallCount += 1;
-      return [401, { error: { code: 'UNAUTHORIZED', message: 'still invalid' } }];
-    });
-    refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token' },
-    });
+    await expect(tab.api.api.get('/users/me')).rejects.toBeInstanceOf(tab.api.ApiRequestError);
 
-    const assignSpy = stubLocationAssign();
-
-    await expect(api.get('/users/me')).rejects.toBeInstanceOf(ApiRequestError);
-    expect(getCallCount).toBe(2); // original + exactly one retry, no third attempt
-    expect(assignSpy).not.toHaveBeenCalled();
+    expect(statuses(tab, '/users/me')).toEqual([401, 401]);
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
+    expect(h.redirects).toEqual([]);
   });
-
-  function stubPathname(pathname: string) {
-    const assign = vi.fn();
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...originalLocation, pathname, assign },
-    });
-    return assign;
-  }
 
   it.each([
     '/auth/login',
@@ -157,286 +92,256 @@ describe('apiClient 401 refresh-and-retry', () => {
     '/auth/google',
     '/auth/forgot-password',
     '/auth/reset-password',
-  ])(
-    'does not refresh or redirect on a 401 from %s and rejects with the original error',
-    async (path) => {
-      apiMock.onPost(path).reply(401, {
-        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-      });
-      refreshMock.onPost('/auth/refresh').reply(401, {
-        error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' },
-      });
-      const assignSpy = stubPathname('/register');
+  ])('rejects a 401 from %s with the original error, without refreshing', async (path) => {
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.fault(path, { status: 401, body: errorBody(401, 'Invalid email or password') });
 
-      const err = await api.post(path, {}).catch((e: unknown) => e);
+    const error = await tab.api.api.post(path, {}).catch((e: unknown) => e);
 
-      expect(err).toBeInstanceOf(ApiRequestError);
-      expect((err as ApiRequestError).message).toBe('Invalid email or password');
-      expect((err as ApiRequestError).status).toBe(401);
-      expect(refreshMock.history.post).toHaveLength(0);
-      expect(assignSpy).not.toHaveBeenCalled();
-    },
-  );
-
-  it('does not redirect to /login on a Google 401 from /register', async () => {
-    apiMock.onPost('/auth/google').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Invalid Google credential' },
-    });
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' },
-    });
-    const assignSpy = stubPathname('/register');
-
-    await api.post('/auth/google', {}).catch(() => {});
-
-    expect(assignSpy).not.toHaveBeenCalled();
+    expect(error).toBeInstanceOf(tab.api.ApiRequestError);
+    expect(error).toMatchObject({ status: 401, message: 'Invalid email or password' });
+    expect(tab.requests('/auth/refresh')).toEqual([]);
+    expect(h.redirects).toEqual([]);
   });
 
   it('rejects the raw axios error unchanged when a credential 401 skips refresh', async () => {
-    apiMock.onPost('/auth/login').reply(401, {
-      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-    });
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.fault('/auth/login', 401);
 
-    const err = await apiClient.post('/auth/login', {}).catch((e: unknown) => e);
+    const error = await tab.api.apiClient.post('/auth/login', {}).catch((e: unknown) => e);
 
-    expect(err).toMatchObject({ isAxiosError: true, response: { status: 401 } });
-    expect(refreshMock.history.post).toHaveLength(0);
+    expect(error).toMatchObject({ isAxiosError: true, response: { status: 401 } });
+    expect(tab.requests('/auth/refresh')).toEqual([]);
   });
 
   it('skips refresh when the exempt path carries a query string', async () => {
-    apiMock.onPost('/auth/login?next=%2Fhome').reply(401, {
-      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-    });
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.fault('/auth/login', 401);
 
-    await expect(api.post('/auth/login?next=%2Fhome', {})).rejects.toBeInstanceOf(ApiRequestError);
-    expect(refreshMock.history.post).toHaveLength(0);
-  });
-
-  it('still refreshes once on a 401 from /auth/logout', async () => {
-    setTokens({ accessToken: 'expired-token' });
-
-    apiMock.onPost('/auth/logout').reply(() => {
-      const { accessToken } = getTokens();
-      return accessToken === 'fresh-token'
-        ? [200, { data: { ok: true } }]
-        : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }];
-    });
-    refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'fresh-token' },
-    });
-
-    await api.post('/auth/logout');
-
-    expect(refreshMock.history.post).toHaveLength(1);
-    expect(apiMock.history.post).toHaveLength(2);
+    await expect(tab.api.api.post('/auth/login?next=%2Fhome', {})).rejects.toBeInstanceOf(
+      tab.api.ApiRequestError,
+    );
+    expect(tab.requests('/auth/refresh')).toEqual([]);
   });
 
   it.each(['/auth/login/x', '/auth/google/link'])(
     'refreshes once on a 401 from %s (exact match, not prefix)',
     async (path) => {
-      setTokens({ accessToken: 'expired-token' });
-      apiMock
-        .onPost(path)
-        .reply(() =>
-          getTokens().accessToken === 'fresh-token'
-            ? [200, { data: { ok: true } }]
-            : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
-        );
-      refreshMock.onPost('/auth/refresh').reply(200, {
-        data: { accessToken: 'fresh-token' },
-      });
+      const tab = await h.openTab();
+      await session(tab);
+      h.server.route('POST', path, 'required', () => ok({ ok: true }));
+      h.server.expireAccessTokens();
 
-      await api.post(path, {});
+      await tab.api.api.post(path, {});
 
-      expect(refreshMock.history.post).toHaveLength(1);
+      expect(statuses(tab, path)).toEqual([401, 200]);
+      expect(tab.requests('/auth/refresh')).toHaveLength(1);
     },
   );
 
-  it("rejects a login 401 immediately while another request's refresh is in flight", async () => {
-    setTokens({ accessToken: 'expired-token' });
-    let releaseRefresh: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      releaseRefresh = resolve;
-    });
-    refreshMock.onPost('/auth/refresh').reply(async () => {
-      await gate;
-      return [200, { data: { accessToken: 'fresh-token' } }];
-    });
-    apiMock
-      .onGet('/users/me')
-      .reply(() =>
-        getTokens().accessToken === 'fresh-token'
-          ? [200, { data: 'me' }]
-          : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
-      );
-    apiMock.onPost('/auth/login').reply(401, {
-      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-    });
-    const assignSpy = stubPathname('/login-page');
-
-    const me = api.get('/users/me');
+  it("rejects a login 401 at once while another request's refresh is in flight", async () => {
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.expireAccessTokens();
+    const refresh = h.server.hold('/auth/refresh');
+    const me = tab.api.api.get<{ id: string }>('/users/me');
     try {
-      await vi.waitFor(() => expect(refreshMock.history.post).toHaveLength(1));
-
-      const err = await api.post('/auth/login', {}).catch((e: unknown) => e);
-      expect((err as ApiRequestError).message).toBe('Invalid email or password');
-      expect(refreshMock.history.post).toHaveLength(1);
+      await arrival(refresh);
+      const error = await tab.api.api
+        .post('/auth/login', { email: 'a@x.com', password: 'wrong' })
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({ message: 'Invalid email or password' });
+      expect(refresh.isWaiting()).toBe(true);
     } finally {
-      // Open the gate even if an assertion above fails, so the shared refresh can't stay pending
-      // into later tests.
-      releaseRefresh();
+      // Release even if an assertion failed, so the held refresh can't leak into later tests.
+      refresh.release();
     }
 
-    await expect(me).resolves.toBe('me');
-    expect(refreshMock.history.post).toHaveLength(1);
-    expect(apiMock.history.post).toHaveLength(1);
-    expect(assignSpy).not.toHaveBeenCalled();
+    await expect(me).resolves.toMatchObject({ id: 'a' });
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
+    expect(h.redirects).toEqual([]);
   });
 });
 
-describe('refreshAccessToken', () => {
-  let apiMock: MockAdapter;
-  let refreshMock: MockAdapter;
+describe('fetchFreshAccessToken', () => {
+  async function cookieTab(): Promise<Tab> {
+    h.server.signInElsewhere('a');
+    return h.openTab();
+  }
+  const fresh = (tab: Tab) => tab.api.fetchFreshAccessToken(tab.store.getSessionEpoch());
 
-  const rotatedRecently = {
-    error: {
-      code: 'UNAUTHORIZED',
-      message: 'Refresh token already rotated',
-      details: { reason: 'ROTATED_RECENTLY' },
-    },
-  };
+  it('returns a fresh token, sent with the CSRF header, without storing it', async () => {
+    const tab = await cookieTab();
 
-  beforeEach(() => {
-    apiMock = new MockAdapter(apiClient);
-    refreshMock = new MockAdapter(refreshClient);
-    clearTokens();
+    const token = await fresh(tab);
+
+    expect(h.server.ownerOf(token)).toBe('a');
+    expect(tab.requests('/auth/refresh').map((r) => r.csrf)).toEqual([true]);
+    expect(tab.store.getAccessToken()).toBeNull();
   });
 
-  afterEach(() => {
-    apiMock.restore();
-    refreshMock.restore();
-    restoreLocation();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+  it('shares one request between callers in the same epoch', async () => {
+    const tab = await cookieTab();
+    const refresh = h.server.hold('/auth/refresh');
+    const both = Promise.all([fresh(tab), fresh(tab)]);
+    await arrival(refresh);
+    refresh.release();
+
+    const [one, two] = await both;
+    expect(one).toBe(two);
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
   });
 
-  it('sends the X-CSRF-Token header with an empty token store', async () => {
-    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'fresh-token' } });
+  it('retries once on ROTATED_RECENTLY and then succeeds', async () => {
+    const tab = await cookieTab();
+    const refresh = h.server.hold('/auth/refresh');
+    const token = fresh(tab);
+    await arrival(refresh);
+    h.server.rotateElsewhere();
+    refresh.release();
 
-    await refreshAccessToken();
-
-    expect(refreshMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
-    expect(getTokens()).toEqual({ accessToken: 'fresh-token' });
-  });
-
-  it('sends one refresh for a mount refresh and an interceptor 401 that overlap', async () => {
-    setTokens({ accessToken: 'expired-token' });
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    refreshMock.onPost('/auth/refresh').reply(async () => {
-      await gate;
-      return [200, { data: { accessToken: 'fresh-token' } }];
-    });
-    apiMock
-      .onGet('/users/me')
-      .reply(() =>
-        getTokens().accessToken === 'fresh-token'
-          ? [200, { data: 'me' }]
-          : [401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }],
-      );
-
-    const mount = refreshAccessToken();
-    const me = api.get('/users/me');
-    try {
-      await vi.waitFor(() => expect(apiMock.history.get).toHaveLength(1));
-    } finally {
-      release();
-    }
-
-    await Promise.all([mount, me]);
-    expect(refreshMock.history.post).toHaveLength(1);
-  });
-
-  it('retries once on a ROTATED_RECENTLY 401 and then succeeds', async () => {
-    let calls = 0;
-    refreshMock.onPost('/auth/refresh').reply(() => {
-      calls += 1;
-      return calls === 1 ? [401, rotatedRecently] : [200, { data: { accessToken: 'fresh-token' } }];
-    });
-
-    await refreshAccessToken();
-
-    expect(calls).toBe(2);
-    expect(getTokens().accessToken).toBe('fresh-token');
+    expect(h.server.ownerOf(await token)).toBe('a');
+    expect(statuses(tab, '/auth/refresh')).toEqual([401, 200]);
   });
 
   it('does not loop when the retry also gets ROTATED_RECENTLY', async () => {
-    refreshMock.onPost('/auth/refresh').reply(401, rotatedRecently);
+    const tab = await cookieTab();
+    const holds = [h.server.hold('/auth/refresh'), h.server.hold('/auth/refresh')];
+    const token = fresh(tab).catch((e: unknown) => e);
+    for (const hold of holds) {
+      await arrival(hold);
+      h.server.rotateElsewhere();
+      hold.release();
+    }
 
-    await expect(refreshAccessToken()).rejects.toMatchObject({ response: { status: 401 } });
-
-    expect(refreshMock.history.post).toHaveLength(2);
+    expect(await token).toMatchObject({ response: { status: 401 } });
+    expect(statuses(tab, '/auth/refresh')).toEqual([401, 401]);
   });
 
   it('does not retry other 401s', async () => {
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Invalid refresh token' },
-    });
+    const tab = await cookieTab();
+    h.server.revokeAll('a');
 
-    await expect(refreshAccessToken()).rejects.toBeDefined();
-
-    expect(refreshMock.history.post).toHaveLength(1);
+    await expect(fresh(tab)).rejects.toMatchObject({ response: { status: 401 } });
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
   });
 
   it('does not retry a 401 whose details are not an object', async () => {
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'x', details: 'ROTATED_RECENTLY' },
+    const tab = await cookieTab();
+    h.server.fault('/auth/refresh', {
+      status: 401,
+      body: errorBody(401, 'x', 'ROTATED_RECENTLY'),
     });
 
-    await expect(refreshAccessToken()).rejects.toBeDefined();
-
-    expect(refreshMock.history.post).toHaveLength(1);
+    await expect(fresh(tab)).rejects.toBeDefined();
+    expect(tab.requests('/auth/refresh')).toHaveLength(1);
   });
 
-  it('runs the POST inside the Web Lock when navigator.locks exists', async () => {
-    const events: string[] = [];
-    const request = vi.fn(async (_name: string, task: () => Promise<unknown>) => {
-      events.push('lock acquired');
-      const result = await task();
-      events.push('lock released');
-      return result;
+  it('sends the refresh while holding the cross-tab lock', async () => {
+    const tab = await cookieTab();
+    const request = vi.spyOn(navigator.locks, 'request');
+    const refresh = h.server.hold('/auth/refresh');
+    const token = fresh(tab);
+    await arrival(refresh);
+    let outsideGranted = false;
+    const outside = h.locks.acquire(REFRESH_LOCK).then((release) => {
+      outsideGranted = true;
+      release();
     });
-    vi.stubGlobal('navigator', { locks: { request } });
-    refreshMock.onPost('/auth/refresh').reply(() => {
-      events.push('post');
-      return [200, { data: { accessToken: 'fresh-token' } }];
-    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(outsideGranted).toBe(false);
 
-    await refreshAccessToken();
-
-    expect(request).toHaveBeenCalledWith('the-drop:refresh', expect.any(Function));
-    expect(events).toEqual(['lock acquired', 'post', 'lock released']);
+    refresh.release();
+    await token;
+    await outside;
+    expect(request.mock.calls[0]![0]).toBe(REFRESH_LOCK);
   });
 
   it('still works without navigator.locks', async () => {
-    vi.stubGlobal('navigator', {});
-    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'fresh-token' } });
+    const tab = await cookieTab();
+    h.locks.uninstall();
 
-    await refreshAccessToken();
-
-    expect(getTokens().accessToken).toBe('fresh-token');
+    expect(h.server.ownerOf(await fresh(tab))).toBe('a');
   });
+});
 
-  it('does not call refresh for a credential 401', async () => {
-    apiMock.onPost('/auth/login').reply(401, {
-      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
-    });
+describe('S22: classifyRefreshFailure (plan I5, plan check A4)', () => {
+  const { classifyRefreshFailure } = apiModule;
+  const config = requestConfig('/auth/refresh');
+  const refresh401 = (message: string, details?: unknown) =>
+    httpError(config, 401, errorBody(401, message, details));
+  const status = (code: number, details?: unknown) =>
+    httpError(config, code, errorBody(code, 'x', details));
 
-    await api.post('/auth/login', {}).catch(() => undefined);
+  const cases: [string, RefreshFailureClass, unknown][] = [
+    ['a StaleSessionError', 'stale', new StaleSessionError()],
+    [
+      'a 401 with details.reason ROTATED_RECENTLY',
+      'grace',
+      refresh401('Refresh token already rotated', { reason: 'ROTATED_RECENTLY' }),
+    ],
+    ['a 401 Session ended', 'definitive', refresh401('Session ended')],
+    ['a 401 Invalid refresh token', 'definitive', refresh401('Invalid refresh token')],
+    ['a 401 Refresh token expired', 'definitive', refresh401('Refresh token expired')],
+    ['a 401 Missing refresh token', 'definitive', refresh401('Missing refresh token')],
+    // A4: only logout's outcome treats this one as unconfirmed; the classifier keeps the rule.
+    ['a 401 Missing CSRF token', 'definitive', refresh401('Missing CSRF token')],
+    ['a 401 with a message the client has never seen', 'definitive', refresh401('Something new')],
+    ['a 401 whose details are a string', 'definitive', refresh401('x', 'ROTATED_RECENTLY')],
+    ['a 401 whose details.reason is another value', 'definitive', refresh401('x', { reason: 'X' })],
+    ['a 401 with no body', 'definitive', httpError(config, 401, '')],
+    [
+      'no response',
+      'transient',
+      new AxiosError('Network Error', AxiosError.ERR_NETWORK, config, {}),
+    ],
+    [
+      'an axios timeout',
+      'transient',
+      new AxiosError('timeout of 10000ms exceeded', AxiosError.ECONNABORTED, config, {}),
+    ],
+    ['a CanceledError', 'transient', new CanceledError(undefined, config, {})],
+    ['a lock-wait AbortError', 'transient', new DOMException('aborted', 'AbortError')],
+    ['a 403', 'transient', status(403)],
+    ['a 403 carrying ROTATED_RECENTLY', 'transient', status(403, { reason: 'ROTATED_RECENTLY' })],
+    ['a 429', 'transient', status(429)],
+    ['a 400', 'transient', status(400)],
+    ['a 404', 'transient', status(404)],
+    ['a 500', 'transient', status(500)],
+    ['a 503', 'transient', status(503)],
+    ['a plain Error', 'transient', new Error('boom')],
+    ['a thrown string', 'transient', 'boom'],
+    ['undefined', 'transient', undefined],
+  ];
 
-    expect(refreshMock.history.post).toHaveLength(0);
+  it.each(cases)('%s is %s', (_label, expected, error) => {
+    expect(classifyRefreshFailure(error)).toBe(expected);
+  });
+});
+
+describe('S23 (A10): the grace retry is covered by the stale check', () => {
+  it('a retry that fails after the session changed is stale, not a sign-out', async () => {
+    const tab = await h.openTab();
+    await session(tab);
+    h.server.expireAccessTokens();
+    const first = h.server.hold('/auth/refresh');
+    const retry = h.server.hold('/auth/refresh');
+    const request = tab.api.apiClient.get('/notifications').catch((e: unknown) => e);
+
+    await arrival(first);
+    h.server.rotateElsewhere();
+    first.release();
+    await arrival(retry);
+    tab.store.endLocalSession();
+    h.server.revokeAll('a');
+    retry.release();
+
+    expect(await request).toBeInstanceOf(tab.api.StaleSessionError);
+    expect(statuses(tab, '/auth/refresh')).toEqual([401, 401]);
+    expect(h.redirects).toEqual([]);
   });
 });
 
@@ -445,7 +350,6 @@ describe('api.cursor', () => {
 
   beforeEach(() => {
     apiMock = new MockAdapter(apiClient);
-    clearTokens();
   });
 
   afterEach(() => {

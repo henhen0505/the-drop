@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
-import { apiClient, refreshClient } from '../services/api';
-import { clearTokens } from '../services/token-store';
+import { apiClient, sessionClient } from '../services/api';
+import { endLocalSession } from '../services/token-store';
 import { AuthProvider } from '../store/auth';
 import SubmitEvent from './SubmitEvent';
 
@@ -14,14 +14,15 @@ function futureDatetimeLocal(): string {
 }
 
 async function renderAsUser() {
-  const refreshMock = new MockAdapter(refreshClient);
+  const refreshMock = new MockAdapter(sessionClient);
   const apiMock = new MockAdapter(apiClient);
-  clearTokens();
+  endLocalSession();
 
   refreshMock.onPost('/auth/refresh').reply(200, {
     data: { accessToken: 'access-1' },
   });
-  apiMock.onGet('/users/me').reply(200, {
+  // The mount restore reads the profile on the session client with the token it just refreshed.
+  refreshMock.onGet('/users/me').reply(200, {
     data: {
       id: 'u1',
       email: 'ada@example.com',
@@ -57,7 +58,7 @@ describe('SubmitEvent', () => {
   afterEach(() => {
     // MockAdapters are recreated per test in renderAsUser and never shared,
     // so nothing to restore globally here beyond clearing tokens.
-    clearTokens();
+    endLocalSession();
   });
 
   it('manual venue mode sends venueNameRaw/venueAddressRaw, not venueId', async () => {

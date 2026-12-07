@@ -1,243 +1,113 @@
-import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import MockAdapter from 'axios-mock-adapter';
-import { apiClient, CSRF_HEADER, CSRF_HEADER_VALUE, refreshClient } from '../services/api';
-import { clearTokens, getTokens } from '../services/token-store';
-import { AuthProvider } from './auth';
-import { useAuth } from '../hooks/useAuth';
+import { act, fireEvent, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { settle, setupSessionHarness, type Tab } from '../test/tabs';
 
-function Probe() {
-  const { user, isAuthenticated, isLoading } = useAuth();
-  if (isLoading) return <div>loading</div>;
-  return <div>{isAuthenticated ? `user:${user?.displayName}` : 'anonymous'}</div>;
+const h = setupSessionHarness();
+
+/** The bearer the tab's next request carries: what its token store holds. */
+async function nextBearerOwner(tab: Tab): Promise<string | null> {
+  await act(() => tab.api.apiClient.get('/genres'));
+  return tab.requests('/genres').at(-1)!.bearerSub;
 }
 
-const profileFixture = {
-  id: 'u1',
-  email: 'ada@example.com',
-  displayName: 'Ada',
-  role: 'USER',
-  avatarUrl: null,
-  preferredCity: null,
-  preferredState: null,
-  travelRadiusKm: null,
-  priceMin: null,
-  priceMax: null,
-  emailVerified: true,
-  createdAt: '2020-01-01T00:00:00.000Z',
-};
-
 describe('AuthProvider silent refresh on mount', () => {
-  let apiMock: MockAdapter;
-  let refreshMock: MockAdapter;
-
-  beforeEach(() => {
-    apiMock = new MockAdapter(apiClient);
-    refreshMock = new MockAdapter(refreshClient);
-    clearTokens();
-  });
-
-  afterEach(() => {
-    apiMock.restore();
-    refreshMock.restore();
-  });
-
   it('restores the session when the refresh cookie is still valid', async () => {
-    refreshMock.onPost('/auth/refresh').reply(200, {
-      data: { accessToken: 'access-1' },
-    });
-    apiMock.onGet('/users/me').reply(200, { data: profileFixture });
+    h.server.signInElsewhere('a');
+    const tab = await h.openTab();
+    tab.render();
+    expect(tab.session()).toBe('loading');
 
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>,
-    );
+    await settle();
 
-    expect(screen.getByText('loading')).toBeInTheDocument();
-
-    await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: 'access-1' });
+    expect(tab.session()).toBe('user:a');
+    expect(await nextBearerOwner(tab)).toBe('a');
   });
 
-  it('leaves the user unauthenticated when the refresh cookie is invalid or missing', async () => {
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Missing refresh token' },
-    });
+  it('leaves the user signed out when there is no refresh cookie', async () => {
+    const tab = await h.openTab();
+    tab.render();
+    await settle();
 
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText('anonymous')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: null });
+    expect(tab.requests('/auth/refresh').map((r) => r.status)).toEqual([401]);
+    expect(tab.session()).toBe('anon');
+    expect(await nextBearerOwner(tab)).toBeNull();
   });
 });
 
 describe('AuthProvider login/logout', () => {
-  let apiMock: MockAdapter;
-  let refreshMock: MockAdapter;
+  it('login keeps the token in memory and populates the user', async () => {
+    const tab = await h.openTab();
+    tab.render();
+    await settle();
 
-  beforeEach(() => {
-    apiMock = new MockAdapter(apiClient);
-    refreshMock = new MockAdapter(refreshClient);
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'no session' },
-    });
-    clearTokens();
+    await act(() => tab.auth().login('a@x.com', 'pw'));
+    await settle();
+
+    expect(tab.session()).toBe('user:a');
+    expect(await nextBearerOwner(tab)).toBe('a');
   });
 
-  afterEach(() => {
-    apiMock.restore();
-    refreshMock.restore();
-  });
+  it('logout clears the token and the user', async () => {
+    const tab = await h.openTab();
+    tab.render();
+    await settle();
+    await act(() => tab.auth().login('a@x.com', 'pw'));
+    await settle();
 
-  it('login stores tokens in memory and populates the user', async () => {
-    apiMock.onPost('/auth/login').reply(200, {
-      data: {
-        user: {
-          id: 'u1',
-          email: 'ada@example.com',
-          displayName: 'Ada',
-          role: 'USER',
-          avatarUrl: null,
-        },
-        accessToken: 'access-1',
-      },
-    });
+    await act(() => tab.auth().logout());
+    await settle();
 
-    let auth: ReturnType<typeof useAuth> | undefined;
-    function Capture() {
-      auth = useAuth();
-      return auth.isLoading ? <div>loading</div> : <div>{auth.isAuthenticated ? 'in' : 'out'}</div>;
-    }
-
-    render(
-      <AuthProvider>
-        <Capture />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText('out')).toBeInTheDocument());
-
-    await auth!.login('ada@example.com', 'password123');
-
-    await waitFor(() => expect(screen.getByText('in')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: 'access-1' });
-  });
-
-  it('logout clears in-memory tokens and user state', async () => {
-    apiMock.onPost('/auth/login').reply(200, {
-      data: {
-        user: {
-          id: 'u1',
-          email: 'ada@example.com',
-          displayName: 'Ada',
-          role: 'USER',
-          avatarUrl: null,
-        },
-        accessToken: 'access-1',
-      },
-    });
-    apiMock.onPost('/auth/logout').reply(204);
-
-    let auth: ReturnType<typeof useAuth> | undefined;
-    function Capture() {
-      auth = useAuth();
-      return auth.isLoading ? <div>loading</div> : <div>{auth.isAuthenticated ? 'in' : 'out'}</div>;
-    }
-
-    render(
-      <AuthProvider>
-        <Capture />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText('out')).toBeInTheDocument());
-    await auth!.login('ada@example.com', 'password123');
-    await waitFor(() => expect(screen.getByText('in')).toBeInTheDocument());
-
-    await auth!.logout();
-
-    await waitFor(() => expect(screen.getByText('out')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: null });
+    expect(tab.session()).toBe('anon');
+    expect(await nextBearerOwner(tab)).toBeNull();
   });
 });
 
 describe('AuthProvider reload and StrictMode', () => {
-  let apiMock: MockAdapter;
-  let refreshMock: MockAdapter;
-
-  beforeEach(() => {
-    apiMock = new MockAdapter(apiClient);
-    refreshMock = new MockAdapter(refreshClient);
-    clearTokens();
-  });
-
-  afterEach(() => {
-    apiMock.restore();
-    refreshMock.restore();
-  });
-
   it('sends one refresh, with the CSRF header, when StrictMode double-mounts', async () => {
-    refreshMock.onPost('/auth/refresh').reply(200, { data: { accessToken: 'access-1' } });
-    apiMock.onGet('/users/me').reply(200, { data: profileFixture });
+    h.server.signInElsewhere('a');
+    const tab = await h.openTab();
+    tab.render(null, { strict: true });
+    await settle();
 
-    render(
-      <StrictMode>
-        <AuthProvider>
-          <Probe />
-        </AuthProvider>
-      </StrictMode>,
-    );
-
-    await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
-    expect(refreshMock.history.post).toHaveLength(1);
-    expect(refreshMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(tab.session()).toBe('user:a');
+    expect(tab.requests('/auth/refresh').map((r) => r.csrf)).toEqual([true]);
   });
 
-  it('restores the session after a reload (empty token store) because the header is always sent', async () => {
-    // Mirrors the server: no header, no refresh.
-    refreshMock.onPost('/auth/refresh').reply((config) => {
-      return config.headers?.[CSRF_HEADER]
-        ? [200, { data: { accessToken: 'access-2' } }]
-        : [401, { error: { code: 'UNAUTHORIZED', message: 'Missing CSRF token' } }];
-    });
-    apiMock.onGet('/users/me').reply(200, { data: profileFixture });
+  it('restores the session after a reload, because the CSRF header is always sent', async () => {
+    const first = await h.openTab();
+    first.render();
+    await settle();
+    await act(() => first.auth().login('a@x.com', 'pw'));
+    await settle();
+    first.unmount();
 
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>,
-    );
+    const reloaded = await h.openTab();
+    reloaded.render();
+    await settle();
 
-    await waitFor(() => expect(screen.getByText('user:Ada')).toBeInTheDocument());
-    expect(getTokens()).toEqual({ accessToken: 'access-2' });
+    expect(reloaded.session()).toBe('user:a');
+    expect(reloaded.requests('/auth/refresh').map((r) => [r.csrf, r.status])).toEqual([
+      [true, 200],
+    ]);
   });
 
-  it('sends the CSRF header on logout even when no token is in memory', async () => {
-    refreshMock.onPost('/auth/refresh').reply(401, {
-      error: { code: 'UNAUTHORIZED', message: 'no session' },
-    });
-    apiMock.onPost('/auth/logout').reply(204);
+  it('Retry sends the CSRF header on the refresh and on the logout', async () => {
+    const tab = await h.openTab();
+    tab.render(<tab.Header />);
+    await settle();
+    await act(() => tab.auth().login('a@x.com', 'pw'));
+    await settle();
+    h.server.fault('/auth/logout', 'network');
+    fireEvent.click(tab.screen.getByRole('button', { name: 'Log out' }));
+    await settle();
+    const mark = h.server.log.length;
 
-    let auth: ReturnType<typeof useAuth> | undefined;
-    function Capture() {
-      auth = useAuth();
-      return auth.isLoading ? <div>loading</div> : <div>ready</div>;
-    }
-    render(
-      <AuthProvider>
-        <Capture />
-      </AuthProvider>,
-    );
-    await waitFor(() => expect(screen.getByText('ready')).toBeInTheDocument());
+    fireEvent.click(within(tab.screen.getByRole('alert')).getByRole('button', { name: 'Retry' }));
+    await settle();
 
-    await auth!.logout();
-
-    expect(apiMock.history.post[0]!.headers?.[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    const sent = h.server.log.slice(mark);
+    expect(sent.some((r) => r.path === '/auth/refresh')).toBe(true);
+    expect(sent.some((r) => r.path === '/auth/logout')).toBe(true);
+    expect(sent.filter((r) => r.path.startsWith('/auth/')).every((r) => r.csrf)).toBe(true);
   });
 });

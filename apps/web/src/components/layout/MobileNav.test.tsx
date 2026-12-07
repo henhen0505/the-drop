@@ -14,7 +14,11 @@ function authValue(signedIn: boolean): AuthContextValue {
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
-    refreshAuth: vi.fn(),
+    canSignIn: !signedIn,
+    updateUser: vi.fn(),
+    logoutPending: false,
+    logoutFailed: false,
+    retryLogout: vi.fn(),
     loginWithGoogle: vi.fn(),
   };
 }

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { EventDetail, EventStateResponse, UserEventState } from '@the-drop/types';
 import { api, apiClient } from '../services/api';
+import { getSessionEpoch } from '../services/token-store';
 
 /** Finds any cached EventDetail (keyed `['event', slug]`) whose `id` matches,
- * to seed the toggle's initial displayed state without needing the slug. */
+ * to read the displayed state without needing the slug. */
 function findCachedUserState(
   queryClient: ReturnType<typeof useQueryClient>,
   eventId: string,
@@ -22,9 +23,26 @@ function findCachedUserState(
  * for a single event, via PUT/DELETE /events/:id/state. */
 export function useEventState(eventId: string) {
   const queryClient = useQueryClient();
-  const [currentState, setCurrentState] = useState<UserEventState | null>(() =>
-    findCachedUserState(queryClient, eventId),
+  // Derived from the event query's cache entry on every change (not copied once), so a cache
+  // clear or refetch (logout, account switch) is reflected. `override` only covers a mutation
+  // result while no cached event matches; it is ignored as soon as the cached value moves.
+  const cachedState = useSyncExternalStore(
+    (onChange) => queryClient.getQueryCache().subscribe(onChange),
+    () => findCachedUserState(queryClient, eventId),
   );
+  const [override, setOverride] = useState<{
+    base: UserEventState | null;
+    value: UserEventState | null;
+  } | null>(null);
+  const currentState = override && override.base === cachedState ? override.value : cachedState;
+
+  function applyResult(nextState: UserEventState | null, startedInEpoch: number) {
+    // The session changed while the request was in flight (logout, or another account signed
+    // in): its result belongs to the old account and must not touch the new one's cache.
+    if (getSessionEpoch() !== startedInEpoch) return;
+    setOverride({ base: cachedState, value: nextState });
+    syncEventCache(nextState);
+  }
 
   function syncEventCache(nextState: UserEventState | null) {
     queryClient.setQueriesData<EventDetail>({ queryKey: ['event'] }, (old) =>
@@ -37,19 +55,15 @@ export function useEventState(eventId: string) {
   const setStateMutation = useMutation({
     mutationFn: (state: UserEventState) =>
       api.put<EventStateResponse>(`/events/${eventId}/state`, { state }),
-    onSuccess: (result) => {
-      setCurrentState(result.state);
-      syncEventCache(result.state);
-    },
+    onMutate: () => getSessionEpoch(),
+    onSuccess: (result, _state, startedInEpoch) => applyResult(result.state, startedInEpoch),
   });
 
   const clearStateMutation = useMutation({
     // 204 No Content -- call apiClient directly, not the api.* JSON-unwrapping helpers.
     mutationFn: () => apiClient.delete(`/events/${eventId}/state`),
-    onSuccess: () => {
-      setCurrentState(null);
-      syncEventCache(null);
-    },
+    onMutate: () => getSessionEpoch(),
+    onSuccess: (_result, _vars, startedInEpoch) => applyResult(null, startedInEpoch),
   });
 
   return {

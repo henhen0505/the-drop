@@ -14,7 +14,7 @@ const NAV_LINKS = [
 ];
 
 export function Header() {
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, logout, logoutPending, logoutFailed, retryLogout } = useAuth();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const { unreadCount } = useNotifications({ enabled: isAuthenticated });
@@ -92,6 +92,22 @@ export function Header() {
           {'☰'}
         </button>
       </div>
+      {logoutPending && (
+        <div className={styles.logoutNotice} role="status">
+          Signing out…
+        </div>
+      )}
+      {logoutFailed && (
+        <div className={styles.logoutNotice} role="alert">
+          <span>
+            We couldn&apos;t confirm sign-out with the server, so you may still be signed in on this
+            device.
+          </span>
+          <button type="button" className={styles.logoutButton} onClick={() => void retryLogout()}>
+            Retry
+          </button>
+        </div>
+      )}
       <MobileNav isOpen={isMobileNavOpen} onClose={() => setIsMobileNavOpen(false)} />
     </header>
   );

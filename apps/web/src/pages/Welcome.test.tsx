@@ -144,7 +144,11 @@ describe('Register -> Welcome', () => {
       login: vi.fn(),
       register: vi.fn().mockResolvedValue(undefined),
       logout: vi.fn(),
-      refreshAuth: vi.fn(),
+      canSignIn: true,
+      updateUser: vi.fn(),
+      logoutPending: false,
+      logoutFailed: false,
+      retryLogout: vi.fn(),
       loginWithGoogle: vi.fn(),
     };
     render(

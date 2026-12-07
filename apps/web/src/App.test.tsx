@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import App from './App';
 import { AuthProvider } from './store/auth';
-import { apiClient, refreshClient } from './services/api';
-import { clearTokens } from './services/token-store';
+import { apiClient, sessionClient } from './services/api';
+import { endLocalSession } from './services/token-store';
 
 vi.mock('./content/guides', async () => {
   const { FIXTURE_GUIDES } = await import('./content/guides/guides.fixtures');
@@ -38,7 +38,7 @@ describe('App routing', () => {
   let apiMock: MockAdapter;
 
   beforeEach(() => {
-    refreshMock = new MockAdapter(refreshClient);
+    refreshMock = new MockAdapter(sessionClient);
     refreshMock.onPost('/auth/refresh').reply(401, {
       error: { code: 'UNAUTHORIZED', message: 'no session' },
     });
@@ -46,7 +46,7 @@ describe('App routing', () => {
     apiMock.onGet('/events').reply(200, { data: [], cursor: null });
     apiMock.onGet('/genres').reply(200, { data: [] });
     apiMock.onGet('/search').reply(200, { data: { events: [], artists: [], venues: [] } });
-    clearTokens();
+    endLocalSession();
   });
 
   afterEach(() => {

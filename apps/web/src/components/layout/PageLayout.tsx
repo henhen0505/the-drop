@@ -1,4 +1,5 @@
 import { Outlet } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth';
 import { Footer } from './Footer';
 import { Header } from './Header';
 import styles from './PageLayout.module.css';
@@ -7,11 +8,15 @@ import styles from './PageLayout.module.css';
  * `<Route element={<PageLayout />}>` with child routes rendering into
  * `<Outlet />`. */
 export function PageLayout() {
+  const { user } = useAuth();
   return (
     <>
       <Header />
       <main className={styles.main}>
-        <Outlet />
+        {/* Keyed by user: queryClient.clear() doesn't notify mounted observers, so a page left
+            open across a logout or account switch is remounted instead of keeping the previous
+            account's data and local state. Header and Footer persist. */}
+        <Outlet key={user?.id ?? 'anon'} />
       </main>
       <Footer />
     </>

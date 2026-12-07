@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { ApiRequestError } from '../services/api';
 import styles from './AuthForm.module.css';
@@ -9,7 +9,7 @@ interface LocationState {
 }
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, isAuthenticated, canSignIn } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -17,17 +17,25 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Set once this page's own sign-in starts, so the redirect below doesn't fire when login()
+  // commits the user before it resolves: handleSubmit navigates once it does.
+  const [signInStarted, setSignInStarted] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A session restore is still in flight, someone is signed in, or a logout is still being
+    // confirmed: a login now would race it and could switch accounts under it.
+    if (!canSignIn) return;
     setError(null);
     setIsSubmitting(true);
+    setSignInStarted(true);
 
     try {
       await login(email, password);
       const state = location.state as LocationState | null;
       navigate(state?.from?.pathname ?? '/', { replace: true });
     } catch (err) {
+      setSignInStarted(false);
       if (err instanceof ApiRequestError) {
         setError(err.message);
       } else {
@@ -36,6 +44,11 @@ export default function Login() {
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  if (isAuthenticated && !signInStarted) {
+    const state = location.state as LocationState | null;
+    return <Navigate to={state?.from?.pathname ?? '/'} replace />;
   }
 
   return (
@@ -68,7 +81,7 @@ export default function Login() {
             />
           </div>
           {error && <p className={styles.error}>{error}</p>}
-          <button type="submit" className={styles.submit} disabled={isSubmitting}>
+          <button type="submit" className={styles.submit} disabled={isSubmitting || !canSignIn}>
             {isSubmitting ? 'Logging in...' : 'Log in'}
           </button>
         </form>

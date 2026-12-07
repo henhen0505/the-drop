@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import type { EventDetail as EventDetailData } from '@the-drop/types';
 import type { Guide } from '../content/guides/types';
-import { apiClient, refreshClient } from '../services/api';
-import { clearTokens } from '../services/token-store';
+import { apiClient, sessionClient } from '../services/api';
+import { endLocalSession } from '../services/token-store';
 import { AuthProvider } from '../store/auth';
 import EventDetail from './EventDetail';
 
@@ -71,8 +71,8 @@ describe('EventDetail', () => {
 
   beforeEach(() => {
     registry.guides = [];
-    clearTokens();
-    refreshMock = new MockAdapter(refreshClient);
+    endLocalSession();
+    refreshMock = new MockAdapter(sessionClient);
     refreshMock.onPost('/auth/refresh').reply(401, {
       error: { code: 'UNAUTHORIZED', message: 'no session' },
     });
