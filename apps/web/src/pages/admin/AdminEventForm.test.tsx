@@ -639,6 +639,20 @@ describe('AdminEventForm', () => {
       return JSON.parse(apiMock.history.post[0]?.data as string) as Record<string, unknown>;
     }
 
+    it('suggests the public age filter values and stays free text', () => {
+      renderAt('/admin/events/new');
+      const input = labelled('Age restriction');
+      const list = document.getElementById(input.getAttribute('list') ?? '');
+      expect(list?.tagName).toBe('DATALIST');
+      expect(Array.from(list?.querySelectorAll('option') ?? []).map((o) => o.value)).toEqual([
+        'All Ages',
+        '18+',
+        '21+',
+      ]);
+      fireEvent.change(input, { target: { value: 'Under 12' } });
+      expect(input.value).toBe('Under 12');
+    });
+
     it('starts with an empty timezone labelled as following the venue, and omits it when blank', async () => {
       apiMock.onPost('/admin/events').reply(201, { data: detail() });
       renderAt('/admin/events/new');

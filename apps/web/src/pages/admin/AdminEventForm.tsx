@@ -12,6 +12,7 @@ import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { useAdminEvent, useCreateEvent, useUpdateEvent } from '../../hooks/admin/useAdminEvents';
 import { useEventHasOpenReport } from '../../hooks/admin/useAdminReports';
 import { ApiRequestError, isStaleConflict } from '../../services/api';
+import { AGE_OPTIONS } from '../../utils/age-options';
 import { conflictingFields, diffAgainstBaseline, type FieldValue } from '../../utils/dirty-fields';
 import { isUuid } from '../../utils/uuid';
 import styles from './AdminEventForm.module.css';
@@ -555,10 +556,16 @@ function AdminEventFormInner() {
                 id="ageRestriction"
                 type="text"
                 maxLength={MAX_AGE_RESTRICTION_LENGTH}
+                list="age-restriction-options"
                 placeholder="e.g. 18+, 21+, All Ages"
                 value={form.ageRestriction}
                 onChange={(event) => setField('ageRestriction', event.target.value)}
               />
+              <datalist id="age-restriction-options">
+                {AGE_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
             </div>
             <div className={fieldClass('doorTime')}>
               <label htmlFor="doorTime">Door time (HH:MM)</label>

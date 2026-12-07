@@ -1,12 +1,11 @@
 import type { EventFilters, SetFilterFn } from '../../hooks/useEventFilters';
+import { AGE_OPTIONS } from '../../utils/age-options';
 import styles from './AgeFilter.module.css';
 
 interface AgeFilterProps {
   filters: EventFilters;
   setFilter: SetFilterFn;
 }
-
-const AGE_OPTIONS = ['All Ages', '18+', '21+'];
 
 export function AgeFilter({ filters, setFilter }: AgeFilterProps) {
   return (
