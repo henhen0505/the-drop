@@ -34,11 +34,12 @@ vi.mock('../../../../src/utils/logger', () => ({
 import { config } from '../../../../src/config/index';
 import { db } from '../../../../src/db/client';
 import { users } from '../../../../src/db/schema/users';
-import { refreshTokens } from '../../../../src/db/schema/auth';
+import { refreshTokens, passwordResetTokens } from '../../../../src/db/schema/auth';
 import { logger } from '../../../../src/utils/logger';
 import {
   loginOrRegisterWithGoogle,
   requestPasswordReset,
+  resetPassword,
   revokeAllUserTokens,
   revokeRefreshToken,
   rotateRefreshToken,
@@ -47,6 +48,7 @@ import {
 } from '../../../../src/modules/auth/auth.service';
 import {
   ConflictError,
+  ValidationError,
   NotImplementedError,
   ServiceUnavailableError,
   UnauthorizedError,
@@ -309,6 +311,34 @@ describe('loginOrRegisterWithGoogle', () => {
       { event: 'google_sign_in', outcome: 'created', userId: USER_ID },
       expect.any(String),
     );
+  });
+
+  it('turns control characters (NUL included) in the Google name into single spaces', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({
+      getPayload: () => claims({ name: 'Ada\u0000\u000aLovelace\u001f' }),
+    });
+    const { ops } = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const values = stepArg(insertsInto(ops, users)[0]!, 'values') as { displayName: string };
+    expect(values.displayName).toBe('Ada Lovelace');
+  });
+
+  it('falls back to the email when the name is only control characters', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => claims({ name: '\u0000' }) });
+    const { ops } = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const values = stepArg(insertsInto(ops, users)[0]!, 'values') as { displayName: string };
+    expect(values.displayName).toBe('ada@example.com');
+  });
+
+  it('drops a Google picture containing a control character to null', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({
+      getPayload: () => claims({ picture: 'https://example.com/a\u0000.png' }),
+    });
+    const { ops } = run([[], [], [row({ googleId: SUB })], []]);
+    await loginOrRegisterWithGoogle(TOKEN);
+    const values = stepArg(insertsInto(ops, users)[0]!, 'values') as { avatarUrl: unknown };
+    expect(values.avatarUrl).toBeNull();
   });
 
   it('caps displayName at 100 and falls back to the email when the name is blank', async () => {
@@ -690,5 +720,94 @@ describe('requestPasswordReset', () => {
     installFakeDb(db as never, [[]]);
     await requestPasswordReset('nobody@example.com');
     expect(logger.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('resetPassword', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('consumes the token with a conditional UPDATE guarded by used_at IS NULL and expiry', async () => {
+    const { ops } = installFakeDb(db as never, [[{ userId: USER_ID }], [], [], []]);
+    await resetPassword('raw-token', 'new-password-123');
+
+    const consume = updatesOf(ops, passwordResetTokens);
+    expect(consume).toHaveLength(2); // the consume, then the sibling invalidation
+    const { sql, params } = whereOf(consume[0], dialect);
+    expect(sql).toContain('"token_hash" = $1');
+    expect(sql).toContain('"used_at" is null');
+    expect(sql).toContain('"expires_at" > $');
+    expect(params[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(consume[0]!.steps.some((st) => st.name === 'returning')).toBe(true);
+  });
+
+  it('throws the invalid-token error and writes no password when nothing is consumed', async () => {
+    const { ops } = installFakeDb(db as never, [[]]);
+    const err = await resetPassword('raw-token', 'new-password-123').catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe('Invalid or expired reset token');
+    expect(updatesOf(ops, users)).toHaveLength(0);
+    expect(updatesOf(ops, refreshTokens)).toHaveLength(0);
+  });
+
+  it('on success consumes once, then sets the password and revokes sessions, in one transaction', async () => {
+    const { ops } = installFakeDb(db as never, [[{ userId: USER_ID }], [], [], []]);
+    // Any write through the bare pool handle (outside the transaction) must fail the test.
+    vi.mocked(db.update).mockImplementation(() => {
+      throw new Error('write outside the transaction');
+    });
+    await resetPassword('raw-token', 'new-password-123');
+
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(ops.map((o) => (o.root === 'update' ? o.steps[0]!.args[0] : o.root))).toEqual([
+      passwordResetTokens,
+      passwordResetTokens,
+      users,
+      refreshTokens,
+    ]);
+    const set = stepArg(ops[2]!, 'set') as { passwordHash: string };
+    expect(set.passwordHash).toMatch(/^\$2[aby]\$12\$/);
+    const revoke = stepArg(ops[3]!, 'set') as { revokedReason: string };
+    expect(revoke.revokedReason).toBe('PASSWORD_RESET');
+    expect(whereOf(ops[2], dialect).params).toContain(USER_ID);
+    expect(whereOf(ops[3], dialect).params).toContain(USER_ID);
+  });
+
+  it('invalidates the other unused reset tokens with the same timestamp, right after the consume', async () => {
+    const { ops } = installFakeDb(db as never, [[{ userId: USER_ID }], [], [], []]);
+    await resetPassword('raw-token', 'new-password-123');
+
+    const sibling = ops[1]!;
+    expect(sibling.root).toBe('update');
+    expect(sibling.steps[0]!.args[0]).toBe(passwordResetTokens);
+    const { sql, params } = whereOf(sibling, dialect);
+    expect(sql).toContain('"user_id" = $1');
+    expect(sql).toContain('"used_at" is null');
+    expect(sql).not.toContain('token_hash');
+    expect(params).toContain(USER_ID);
+    const consumeSet = stepArg(ops[0]!, 'set') as { usedAt: Date };
+    expect(stepArg(sibling, 'set')).toEqual({ usedAt: consumeSet.usedAt });
+  });
+
+  it('maps a 40P01 deadlock from the transaction to the invalid-token error', async () => {
+    vi.mocked(db.transaction).mockRejectedValue(
+      Object.assign(new Error('deadlock'), { code: '40P01' }),
+    );
+    const err = await resetPassword('raw-token', 'new-password-123').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe('Invalid or expired reset token');
+    // The user sees the same 400 as any losing redeem, so the log is the only trace of a deadlock.
+    expect(logger.error).toHaveBeenCalledWith(
+      { event: 'password_reset', outcome: 'deadlock' },
+      'Password reset deadlocked',
+    );
+  });
+
+  it('lets a non-deadlock transaction error propagate unchanged', async () => {
+    const boom = Object.assign(new Error('connection lost'), { code: '08006' });
+    vi.mocked(db.transaction).mockRejectedValue(boom);
+    await expect(resetPassword('raw-token', 'new-password-123')).rejects.toBe(boom);
   });
 });

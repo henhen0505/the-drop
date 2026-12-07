@@ -318,6 +318,15 @@ describe('log redaction', () => {
       });
     }
 
+    it('malformed body: the request line is still written (logger runs before the parser)', async () => {
+      await supertest(app)
+        .post('/api/v1/auth/login')
+        .set('Content-Type', 'application/json')
+        .send('{"password":"x",}');
+      const line = requestLine() as { res: { statusCode: number } };
+      expect(line.res.statusCode).toBe(400);
+    });
+
     it('a 120 kB JSON body: 413 PAYLOAD_TOO_LARGE', async () => {
       const res = await supertest(app)
         .post('/api/v1/auth/reset-password')

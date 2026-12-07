@@ -9,7 +9,7 @@ import { db, type Database } from '../../db/client';
 import { users } from '../../db/schema/users';
 import { refreshTokens, passwordResetTokens, type RefreshRevokeReason } from '../../db/schema/auth';
 import { logger } from '../../utils/logger';
-import { isCheckViolation, isUniqueViolation } from '../../utils/pg-error';
+import { isCheckViolation, isDeadlockDetected, isUniqueViolation } from '../../utils/pg-error';
 import { emailSchema } from './auth.validation';
 import {
   ConflictError,
@@ -121,8 +121,9 @@ export async function revokeRefreshToken(
 export async function revokeAllUserTokens(
   userId: string,
   reason: RefreshRevokeReason,
+  executor: Executor = db,
 ): Promise<void> {
-  await db
+  await executor
     .update(refreshTokens)
     .set({ revokedAt: new Date(), revokedReason: reason })
     .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
@@ -351,8 +352,17 @@ function classifyGoogleError(err: unknown): GoogleRejectReason {
   }
 }
 
+// eslint-disable-next-line no-control-regex
+const C0_CONTROL = /[\u0000-\u001f]/;
+
+function controlCharsToSpace(value: string): string {
+  return value.replace(new RegExp(C0_CONTROL.source, 'g'), ' ');
+}
+
 /** Caps at DISPLAY_NAME_MAX UTF-16 units (what zod's max() counts) without splitting a surrogate pair. */
 function truncateDisplayName(value: string): string {
+  // Control characters (NUL included, which Postgres text rejects) have no place in a display name.
+  value = controlCharsToSpace(value).replace(/\s+/g, ' ').trim();
   if (value.length <= DISPLAY_NAME_MAX) return value;
   const last = value.charCodeAt(DISPLAY_NAME_MAX - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? DISPLAY_NAME_MAX - 1 : DISPLAY_NAME_MAX;
@@ -447,8 +457,9 @@ export async function loginOrRegisterWithGoogle(idToken: string): Promise<Google
       .values({
         email,
         passwordHash: null,
-        displayName: truncateDisplayName(payload.name?.trim() || email),
-        avatarUrl: payload.picture ?? null,
+        displayName:
+          truncateDisplayName(payload.name?.trim() || email) || truncateDisplayName(email),
+        avatarUrl: payload.picture && !C0_CONTROL.test(payload.picture) ? payload.picture : null,
         googleId,
         emailVerified: true,
       })
@@ -515,30 +526,67 @@ export async function requestPasswordReset(email: string): Promise<void> {
   }
 }
 
+/**
+ * The token is consumed by one conditional UPDATE, so under READ COMMITTED the loser of two
+ * concurrent redeems waits for the winner's commit, re-checks `used_at IS NULL` against the new row
+ * version and matches nothing. The consume, password write and session revoke commit together: a
+ * failure after the consume rolls the consume back, so the token is not burned without a reset.
+ * Every non-match (unknown, used, expired) throws the same error.
+ */
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   const tokenHash = hashToken(token);
 
-  const [tokenRow] = await db
-    .select()
-    .from(passwordResetTokens)
-    .where(eq(passwordResetTokens.tokenHash, tokenHash))
-    .limit(1);
-
-  if (!tokenRow || tokenRow.usedAt || tokenRow.expiresAt.getTime() < Date.now()) {
-    throw new ValidationError('Invalid or expired reset token');
+  try {
+    await redeemResetToken(tokenHash, newPassword);
+  } catch (err) {
+    // Two different links for one user redeemed together can each wait on the other's sibling
+    // row; Postgres aborts one with 40P01. Both links end up used and one password is written, so
+    // the victim is told what any losing redeem is told. Logged, because a lock-order regression
+    // would look exactly like this, with a link that still works.
+    if (isDeadlockDetected(err)) {
+      logger.error({ event: 'password_reset', outcome: 'deadlock' }, 'Password reset deadlocked');
+      throw new ValidationError('Invalid or expired reset token');
+    }
+    throw err;
   }
+}
 
-  const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+async function redeemResetToken(tokenHash: string, newPassword: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    // App clock, not SQL now(): expiresAt is app-clock too.
+    const now = new Date();
 
-  await db
-    .update(users)
-    .set({ passwordHash, updatedAt: new Date() })
-    .where(eq(users.id, tokenRow.userId));
+    const [consumed] = await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(passwordResetTokens.tokenHash, tokenHash),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, now),
+        ),
+      )
+      .returning({ userId: passwordResetTokens.userId });
 
-  await db
-    .update(passwordResetTokens)
-    .set({ usedAt: new Date() })
-    .where(eq(passwordResetTokens.id, tokenRow.id));
+    if (!consumed) {
+      throw new ValidationError('Invalid or expired reset token');
+    }
 
-  await revokeAllUserTokens(tokenRow.userId, 'PASSWORD_RESET');
+    // Older links for the same user would otherwise stay redeemable for up to an hour.
+    await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(
+        and(eq(passwordResetTokens.userId, consumed.userId), isNull(passwordResetTokens.usedAt)),
+      );
+
+    const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+
+    await tx
+      .update(users)
+      .set({ passwordHash, updatedAt: now })
+      .where(eq(users.id, consumed.userId));
+
+    await revokeAllUserTokens(consumed.userId, 'PASSWORD_RESET', tx);
+  });
 }

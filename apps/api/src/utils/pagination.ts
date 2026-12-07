@@ -1,4 +1,5 @@
 import { ValidationError } from './errors';
+import { findNulPath } from '../middleware/validate';
 
 /**
  * Cursor-based pagination helpers, per architecture/api-contracts.md:
@@ -33,6 +34,11 @@ export function decodeCursor<T extends Record<string, unknown> = Record<string, 
   }
 
   if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) {
+    throw new ValidationError('Invalid pagination cursor', { field: 'cursor' });
+  }
+
+  // A NUL inside the base64 gets past rejectNulInput, and Postgres text rejects it (a 500).
+  if (findNulPath(decoded)) {
     throw new ValidationError('Invalid pagination cursor', { field: 'cursor' });
   }
 

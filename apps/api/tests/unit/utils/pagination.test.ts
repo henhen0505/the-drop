@@ -23,6 +23,17 @@ describe('pagination cursor encode/decode', () => {
     const cursor = Buffer.from('"just a string"', 'utf8').toString('base64url');
     expect(() => decodeCursor(cursor)).toThrow(ValidationError);
   });
+
+  // The global NUL check sees only the base64 text, so the decoder checks what it decodes.
+  it('rejects a cursor carrying NUL in a value or a key', () => {
+    const id = '0b5f0c1e-6a3c-4b8e-9f7a-2d4e6f8a0b1c';
+    for (const sortKey of [
+      { name: 'a\u0000', id },
+      { ['na\u0000me']: 'a', id },
+    ]) {
+      expect(() => decodeCursor(encodeCursor(sortKey))).toThrow('Invalid pagination cursor');
+    }
+  });
 });
 
 describe('parseLimit', () => {

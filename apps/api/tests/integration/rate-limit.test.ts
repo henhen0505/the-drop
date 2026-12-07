@@ -149,6 +149,27 @@ describe('global rate limits', () => {
     expect(res.headers['x-ratelimit-reset']).toBeDefined();
   });
 
+  it('answers a malformed body from an unlimited client with 400 MALFORMED_REQUEST', async () => {
+    const res = await supertest(createApp())
+      .post('/api/v1/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email":');
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('MALFORMED_REQUEST');
+  });
+
+  it('answers a malformed body from a throttled client with 429, so the body is never parsed', async () => {
+    const app = createApp();
+    await hitN(app, 20);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email":');
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+  });
+
   it('lets a signed-in user past 20 and cuts them off at the 101st request', async () => {
     const app = createApp();
     const token = authService.signAccessToken({ id: 'user-a' } as never);

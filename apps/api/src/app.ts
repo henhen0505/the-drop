@@ -7,6 +7,7 @@ import { requestLogger } from './middleware/request-logger';
 import { createRateLimiters } from './middleware/rate-limit';
 import { rejectNonCanonicalPath } from './middleware/canonical-path';
 import { rejectCrossSiteFetch } from './middleware/same-origin';
+import { rejectNulInput } from './middleware/validate';
 import { notFoundHandler } from './middleware/not-found';
 import { errorHandler } from './middleware/error-handler';
 import { createAuthRouter } from './modules/auth/auth.router';
@@ -35,8 +36,7 @@ export function createApp(): Express {
   app.use(helmet());
   // Same-origin in every real setup (Vite proxy, CloudFront), so no FRONTEND_URL means no CORS headers.
   app.use(cors({ origin: config.frontendUrl ?? false, credentials: true }));
-  app.use(express.json());
-  app.use(cookieParser());
+  // First after the headers, so every response is logged, including a rejected or malformed one.
   app.use(requestLogger);
 
   // A path containing `//` is rejected before any matcher can interpret it two ways.
@@ -52,6 +52,13 @@ export function createApp(): Express {
 
   const { byIdentity, credentialAttempts, signupAndRecovery } = createRateLimiters();
   app.use(byIdentity);
+
+  // Body parsing runs after the guards and the global limiters, so a throttled or cross-site client
+  // never makes the server parse a body. No limiter here reads req.body (they key on bearer user id
+  // or IP); the per-route auth limiters run inside the router, after the parser.
+  app.use(express.json());
+  app.use(rejectNulInput);
+  app.use(cookieParser());
 
   // The auth router owns its limiters, mounted per route next to each handler.
   app.use('/api/v1/auth', createAuthRouter({ credentialAttempts, signupAndRecovery }));

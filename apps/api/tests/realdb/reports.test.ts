@@ -461,7 +461,8 @@ describe('createReport against real Postgres', () => {
     expect(await reportsBy(reporter)).toHaveLength(0);
   });
 
-  // R14. Kill-line: report.validation.ts:19, the NUL refine on details.
+  // R14. Kill-line: the global NUL check (rejectNulInput in app.ts / validate.ts) answers this
+  // first; the report schema's own refine on details is guarded by its unit test.
   it('details containing NUL: Postgres itself refuses it, so the API answers 400 before the insert', async () => {
     const reporter = await makeUser();
     const event = await makeEvent();
