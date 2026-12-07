@@ -104,11 +104,11 @@ REALDB_DATABASE_URL=postgresql://user:pw@127.0.0.1:55432/thedrop_test npm run te
 
 ## Tests
 
-2,710 tests (2,101 backend, 609 frontend), all passing, plus a 228-test real-Postgres lane described below. Both suites use Vitest.
+2,815 tests (2,101 backend, 714 frontend), all passing, plus a 228-test real-Postgres lane described below. Both suites use Vitest.
 
 ```
 @the-drop/api   127 test files   2101 tests
-@the-drop/web    60 test files    609 tests
+@the-drop/web    70 test files    714 tests
 ```
 
 Nearly all tests run against **mocked dependencies** -- a fake Drizzle transaction object for the backend, axios-mock-adapter for the frontend. This is standard for unit/integration tests but does not prove the system works end-to-end against real infrastructure.
