@@ -1,7 +1,32 @@
 import { CATEGORY_LABELS, type Guide, type GuideCategory } from './types';
+import { ageAndId } from './age-and-id';
+import { buyingTicketsSafely } from './buying-tickets-safely';
+import { entryAndSecurity } from './entry-and-security';
+import { gettingThereAndHome } from './getting-there-and-home';
+import { heatWaterAndBreaks } from './heat-water-and-breaks';
+import { raveEtiquette } from './rave-etiquette';
+import { raveGlossary } from './rave-glossary';
+import { stayingTogether } from './staying-together';
+import { ticketTypesExplained } from './ticket-types-explained';
+import { whatToWearAndBring } from './what-to-wear-and-bring';
+import { yourFirstFestival } from './your-first-festival';
+import { yourFirstRave } from './your-first-rave';
 
 /** Ordered registry. One guide per file in this folder, listed here. */
-export const GUIDES: Guide[] = [];
+export const GUIDES: Guide[] = [
+  yourFirstRave,
+  yourFirstFestival,
+  whatToWearAndBring,
+  ageAndId,
+  entryAndSecurity,
+  ticketTypesExplained,
+  buyingTicketsSafely,
+  raveEtiquette,
+  heatWaterAndBreaks,
+  stayingTogether,
+  gettingThereAndHome,
+  raveGlossary,
+];
 
 export function getGuide(slug: string): Guide | undefined {
   return GUIDES.find((guide) => guide.slug === slug);

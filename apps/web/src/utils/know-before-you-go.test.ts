@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EventDetail, VenueDetail } from '@the-drop/types';
+import { getGuide } from '../content/guides';
 import { buildKnowBeforeYouGo } from './know-before-you-go';
 
 const VENUE: VenueDetail = {
@@ -143,6 +144,13 @@ describe('buildKnowBeforeYouGo', () => {
     const result = buildKnowBeforeYouGo(makeEvent({ venue: null }));
     expect(result.notListed).toContain('age');
     expect(result.rows.find((row) => row.key === 'age')).toBeUndefined();
+  });
+
+  // The card drops a missing guide silently, so a renamed or deleted slug would only show as a lost link.
+  it('links only guides that exist in the real registry', () => {
+    for (const slug of buildKnowBeforeYouGo(makeEvent()).guideSlugs) {
+      expect(getGuide(slug), slug).toBeDefined();
+    }
   });
 
   it('lists the guide slugs for all six fields, deduplicated, in field order', () => {

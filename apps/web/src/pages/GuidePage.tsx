@@ -33,9 +33,8 @@ export default function GuidePage() {
 
       {guide.sensitivity === 'safety' && (
         <div role="note" className={styles.disclaimer}>
-          {/* COPY: placeholder, Henry writes final */}
           <strong>Important:</strong> This guide is general information, not medical advice. In an
-          emergency, call 911 or find the event&apos;s medical staff.
+          emergency, call 911 or get the event&apos;s medical staff right away.
         </div>
       )}
 

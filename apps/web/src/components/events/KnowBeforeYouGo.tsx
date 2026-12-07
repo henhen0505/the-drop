@@ -21,7 +21,6 @@ export function KnowBeforeYouGo({ event }: KnowBeforeYouGoProps) {
 
   return (
     <section aria-labelledby={headingId} className={styles.card}>
-      {/* COPY: placeholder, Henry writes final */}
       <h2 id={headingId} className={styles.heading}>
         Know before you go
       </h2>
@@ -40,22 +39,20 @@ export function KnowBeforeYouGo({ event }: KnowBeforeYouGoProps) {
         )}
         {rows.length === 0 ? (
           <p>
-            {/* COPY: placeholder, Henry writes final */}
-            Nothing is listed for this event yet. Check your ticket or the venue for:{' '}
-            {notListed.join(', ')}.
+            Nothing is listed for this event yet. Before you go, check the official event page or
+            ticket page for: {notListed.join(', ')}. If it isn&apos;t there, ask the venue.
           </p>
         ) : (
           notListed.length > 0 && (
             <p className={styles.notListed}>
-              {/* COPY: placeholder, Henry writes final */}
-              Not listed for this event: {notListed.join(', ')}. Check your ticket or the venue
-              before you go.
+              Not listed for this event: {notListed.join(', ')}. Check the official event page or
+              ticket page before you go, or ask the venue.
             </p>
           )
         )}
-        {/* COPY: placeholder, Henry writes final */}
         <p className={styles.provenance}>
-          This information comes from the event listing and can change.
+          These details come from the event listing and can change. Check the official event page
+          close to the date.
         </p>
       </div>
 

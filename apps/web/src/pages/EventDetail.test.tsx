@@ -134,7 +134,7 @@ describe('EventDetail', () => {
     await renderEvent();
     expect(
       within(card()).getByText(
-        'Not listed for this event: re-entry, prohibited items, dress code. Check your ticket or the venue before you go.',
+        'Not listed for this event: re-entry, prohibited items, dress code. Check the official event page or ticket page before you go, or ask the venue.',
       ),
     ).toBeInTheDocument();
   });
@@ -151,7 +151,7 @@ describe('EventDetail', () => {
     await renderEvent({ ageRestriction: null, doorTime: null, bagPolicy: null });
     expect(
       within(card()).getByText(
-        /Nothing is listed for this event yet\. Check your ticket or the venue for: age, door time, re-entry, bag policy, prohibited items, dress code\./,
+        /Nothing is listed for this event yet\. Before you go, check the official event page or ticket page for: age, door time, re-entry, bag policy, prohibited items, dress code\. If it isn't there, ask the venue\./,
       ),
     ).toBeInTheDocument();
     expect(within(card()).queryByRole('term')).not.toBeInTheDocument();

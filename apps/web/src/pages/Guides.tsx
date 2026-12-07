@@ -11,12 +11,13 @@ export default function Guides() {
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>Guides</h1>
-      {/* COPY: placeholder, Henry writes final */}
-      <p className={styles.intro}>Practical guides for going to an event.</p>
+      <p className={styles.intro}>
+        Short guides for your first club night, rave or festival: what to expect, what to bring and
+        how to get home. Each event&apos;s own rules are on its event page.
+      </p>
 
       {groups.length === 0 ? (
-        // COPY: placeholder, Henry writes final
-        <EmptyState title="No guides yet" />
+        <EmptyState title="Guides are coming soon" />
       ) : (
         groups.map((group) => (
           <section key={group.category} className={styles.group}>

@@ -57,7 +57,7 @@ describe('Guides index', () => {
   it('shows an empty state, not bare headings, when there are no guides', () => {
     vi.mocked(guidesByCategory).mockReturnValueOnce([]);
     renderGuides();
-    expect(screen.getByText('No guides yet')).toBeInTheDocument();
+    expect(screen.getByText('Guides are coming soon')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
