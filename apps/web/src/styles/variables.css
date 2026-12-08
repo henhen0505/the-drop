@@ -8,7 +8,9 @@
   --color-border: #2b2b3a;
   --color-text: #f2f2f7;
   --color-text-muted: #9a9aad;
-  --color-accent: #d400ff;
+  /* Accent text must stay at 4.5:1 or more on every surface above; #db33ff is
+     4.65:1 on --color-bg-elevated-2, the lightest. */
+  --color-accent: #db33ff;
   --color-accent-hover: #e64dff;
   --color-accent-text: #0a0a0f;
   --color-danger: #ff4d6d;

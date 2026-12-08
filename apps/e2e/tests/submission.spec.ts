@@ -34,12 +34,13 @@ test('a user submits an event, an admin approves it, and it is published with it
     await expect(item).toContainText(`Submitted by ${submitter.displayName} (USER)`);
     await item.getByRole('button', { name: 'Approve' }).click();
     await item.getByRole('button', { name: 'Confirm approved' }).click();
-    // The queue refetches after a review, so the card leaves Pending; its result note is on Approved.
+    // The queue refetches after a review, so the card leaves Pending; the outcome stays above the list.
     await expect(item).toHaveCount(0);
-    await admin.getByRole('button', { name: 'APPROVED', exact: true }).click();
-    await expect(item).toContainText('Result: APPROVED');
-    const eventId = /event ([0-9a-f-]{36})/.exec((await item.textContent()) ?? '')?.[1];
-    expect(eventId, 'the approval result names the new event').toBeDefined();
+    const notice = admin.getByRole('status');
+    await expect(notice).toContainText(`Approved "${title}" as a new event.`);
+    const href = await notice.getByRole('link', { name: 'Edit the event' }).getAttribute('href');
+    const eventId = /\/admin\/events\/([0-9a-f-]{36})\/edit/.exec(href ?? '')?.[1];
+    expect(eventId, 'the approval notice links the new event').toBeDefined();
 
     await page.goto(`/events/${eventId}`);
   } finally {

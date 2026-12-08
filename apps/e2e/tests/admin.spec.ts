@@ -41,7 +41,6 @@ test('an admin creates a venue and a curated event; door time shows as 9:00 PM',
   await page.getByLabel('Starts at').fill(dateTimeInput(50));
   await page.getByPlaceholder('Venue name').fill('E2E Admin');
   await page.getByRole('button', { name: /E2E Admin Loft · Brooklyn/ }).click();
-  // Whole words: the picker can't find partial ones (see the fixme test below).
   await page.getByPlaceholder('Search artists').fill(seed.artists.headliner.name);
   await page.getByRole('button', { name: seed.artists.headliner.name, exact: true }).click();
   await page.getByRole('checkbox', { name: 'Melodic Techno' }).check();
@@ -67,8 +66,7 @@ test('an admin creates a venue and a curated event; door time shows as 9:00 PM',
   await expect(card).toContainText('Small bags only.');
 });
 
-// App bug (raver-mode): the picker uses full-text GET /search, so "E2E Head" finds no "E2E Headliner".
-test.fixme('the event form artist picker finds an artist from part of a word', async ({ page }) => {
+test('the event form artist picker finds an artist from part of a word', async ({ page }) => {
   await openSignedIn(page, seed.admin, '/admin/events/new');
   await page.getByPlaceholder('Search artists').fill('E2E Head');
   await expect(page.getByRole('button', { name: seed.artists.headliner.name })).toBeVisible();

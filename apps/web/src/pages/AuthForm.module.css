@@ -82,3 +82,8 @@
   color: var(--color-text-muted);
   text-align: center;
 }
+
+/* Color alone can't mark a link next to muted text (1.44:1), so it's underlined. */
+.footer a {
+  text-decoration: underline;
+}

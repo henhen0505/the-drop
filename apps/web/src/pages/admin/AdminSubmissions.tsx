@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { AdminEventListItem, ReviewedSubmission, SubmissionStatus } from '@the-drop/types';
 import { AdminEventPicker } from '../../components/admin/AdminEventPicker';
 import { StatusBadge } from '../../components/admin/StatusBadge';
@@ -23,13 +24,44 @@ function formatDate(value: string): string {
   }).format(new Date(value));
 }
 
+interface ReviewOutcome {
+  text: string;
+  link: { to: string; label: string } | null;
+}
+
+/** What the last review did, for the notice above the list. The reviewed card leaves the
+ * Pending tab when the list refetches, so the outcome can't live on the card. */
+function describeReview(result: ReviewedSubmission): ReviewOutcome {
+  const title = `"${result.eventTitle}"`;
+  const editLink = result.resultEventId
+    ? { to: `/admin/events/${result.resultEventId}/edit`, label: 'Edit the event' }
+    : null;
+  if (result.status === 'REJECTED') return { text: `Rejected ${title}.`, link: null };
+  if (result.status === 'MERGED') {
+    return { text: `Merged ${title} into the event you picked.`, link: editLink };
+  }
+  if (result.dedupDecision === 'REVIEW') {
+    return {
+      text: `Approved ${title}. It may duplicate an existing event, so it's waiting in Dedup Review.`,
+      link: { to: '/admin/dedup', label: 'Open Dedup Review' },
+    };
+  }
+  if (result.dedupDecision === 'AUTO_MERGE') {
+    return {
+      text: `Approved ${title}. It matched an existing event and was merged into it.`,
+      link: editLink,
+    };
+  }
+  return { text: `Approved ${title} as a new event.`, link: editLink };
+}
+
 export default function AdminSubmissions() {
   const [status, setStatus] = useState<SubmissionStatus>('PENDING');
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<PendingAction | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
   const [mergeTarget, setMergeTarget] = useState<AdminEventListItem | null>(null);
-  const [results, setResults] = useState<Record<string, ReviewedSubmission>>({});
+  const [lastReview, setLastReview] = useState<ReviewOutcome | null>(null);
 
   const { data, isLoading, isError, fetchNextPage, hasNextPage, isFetchingNextPage } =
     useAdminSubmissions({ status });
@@ -70,7 +102,7 @@ export default function AdminSubmissions() {
       },
       {
         onSuccess: (result) => {
-          setResults((prev) => ({ ...prev, [activeSubmissionId]: result }));
+          setLastReview(describeReview(result));
           cancelAction();
         },
       },
@@ -94,6 +126,18 @@ export default function AdminSubmissions() {
         ))}
       </div>
 
+      {lastReview && (
+        <p className={styles.notice} role="status">
+          {lastReview.text}
+          {lastReview.link && (
+            <>
+              {' '}
+              <Link to={lastReview.link.to}>{lastReview.link.label}</Link>
+            </>
+          )}
+        </p>
+      )}
+
       {isLoading ? (
         <LoadingSpinner />
       ) : isError ? (
@@ -104,7 +148,6 @@ export default function AdminSubmissions() {
         <>
           <ul className={styles.list}>
             {submissions.map((submission) => {
-              const result = results[submission.id];
               const isActive = activeSubmissionId === submission.id;
               return (
                 <li key={submission.id} className={styles.card}>
@@ -129,14 +172,6 @@ export default function AdminSubmissions() {
                       : 'No artists listed'}
                   </p>
                   <p className={styles.meta}>Created {formatDate(submission.createdAt)}</p>
-
-                  {result && (
-                    <p className={styles.resultNote}>
-                      Result: {result.status}
-                      {result.dedupDecision ? ` · dedup: ${result.dedupDecision}` : ''}
-                      {result.resultEventId ? ` · event ${result.resultEventId}` : ''}
-                    </p>
-                  )}
 
                   {submission.status === 'PENDING' && (
                     <div className={styles.actions}>

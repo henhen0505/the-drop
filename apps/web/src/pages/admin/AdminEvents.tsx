@@ -80,6 +80,7 @@ export default function AdminEvents() {
         />
         <select
           className={styles.statusSelect}
+          aria-label="Filter by status"
           value={status}
           onChange={(event) => setStatus(event.target.value as EventStatus | '')}
         >

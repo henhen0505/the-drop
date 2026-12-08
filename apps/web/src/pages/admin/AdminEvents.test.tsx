@@ -44,6 +44,13 @@ describe('AdminEvents', () => {
     );
   }
 
+  it('names the status filter for screen readers', async () => {
+    apiMock.onGet('/admin/events').reply(200, { data: [eventFixture], cursor: null });
+    renderPage();
+    await screen.findByText('Summer Bass Fest');
+    expect(screen.getByRole('combobox', { name: 'Filter by status' })).toBeInTheDocument();
+  });
+
   it('does not fire the delete request until the confirm dialog is confirmed', async () => {
     apiMock.onGet('/admin/events').reply(200, { data: [eventFixture], cursor: null });
     apiMock.onDelete('/admin/events/e1').reply(204);

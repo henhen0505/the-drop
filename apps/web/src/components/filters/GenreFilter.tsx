@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { GenreNode } from '@the-drop/types';
 import { useGenres } from '../../hooks/useGenres';
 import type { EventFilters, SetFilterFn } from '../../hooks/useEventFilters';
@@ -24,13 +25,17 @@ function flattenGenres(nodes: GenreNode[], depth = 0): FlatGenre[] {
 }
 
 export function GenreFilter({ filters, setFilter }: GenreFilterProps) {
+  const labelId = useId();
   const { data: genres, isLoading } = useGenres();
   const flat = genres ? flattenGenres(genres) : [];
 
   return (
     <div className={styles.group}>
-      <h3 className={styles.label}>Genre</h3>
+      <h3 id={labelId} className={styles.label}>
+        Genre
+      </h3>
       <select
+        aria-labelledby={labelId}
         value={filters.genreId ?? ''}
         onChange={(event) => setFilter('genreId', event.target.value || undefined)}
         disabled={isLoading}

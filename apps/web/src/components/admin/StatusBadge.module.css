@@ -20,7 +20,7 @@
 }
 
 .warning {
-  background-color: rgba(212, 0, 255, 0.15);
+  background-color: rgba(219, 51, 255, 0.15);
   color: var(--color-accent-hover);
 }
 

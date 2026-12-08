@@ -64,9 +64,16 @@
   color: var(--color-text-muted);
 }
 
-.resultNote {
+.notice {
+  margin: 0;
+  padding: var(--space-3);
+  border-left: 3px solid var(--color-accent);
+  background-color: var(--color-bg-elevated-2);
   font-size: var(--font-size-sm);
-  color: var(--color-success);
+}
+
+.notice a {
+  text-decoration: underline;
 }
 
 .actions {

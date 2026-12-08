@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useDebounce } from '../../hooks/useDebounce';
 import type { EventFilters, SetFilterFn } from '../../hooks/useEventFilters';
 import styles from './CityFilter.module.css';
@@ -11,6 +11,7 @@ interface CityFilterProps {
 }
 
 export function CityFilter({ filters, setFilter }: CityFilterProps) {
+  const labelId = useId();
   const [value, setValue] = useState(filters.city ?? '');
   const debounced = useDebounce(value, DEBOUNCE_MS);
 
@@ -25,8 +26,11 @@ export function CityFilter({ filters, setFilter }: CityFilterProps) {
 
   return (
     <div className={styles.group}>
-      <h3 className={styles.label}>City</h3>
+      <h3 id={labelId} className={styles.label}>
+        City
+      </h3>
       <input
+        aria-labelledby={labelId}
         type="text"
         placeholder="e.g. Brooklyn"
         value={value}
