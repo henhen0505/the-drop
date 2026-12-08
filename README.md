@@ -104,10 +104,10 @@ REALDB_DATABASE_URL=postgresql://user:pw@127.0.0.1:55432/thedrop_test npm run te
 
 ## Tests
 
-2,815 tests (2,101 backend, 714 frontend), all passing, plus a 228-test real-Postgres lane described below. Both suites use Vitest.
+2,878 tests (2,164 backend, 714 frontend), all passing, plus a 250-test real-Postgres lane described below. Both suites use Vitest.
 
 ```
-@the-drop/api   127 test files   2101 tests
+@the-drop/api   129 test files   2164 tests
 @the-drop/web    70 test files    714 tests
 ```
 
@@ -115,4 +115,4 @@ Nearly all tests run against **mocked dependencies** -- a fake Drizzle transacti
 
 The dedup pipeline, schema migrations 0000-0004 (2026-09-22), auth flow, full-text search, autocomplete, admin merge, and audit logging have been separately verified against a real running PostgreSQL instance. Two real bugs (port collision with a native Postgres install, a JWT_SECRET placeholder failing config validation) were found only through that live verification -- mocked tests could not have caught either.
 
-A separate real-Postgres lane (`apps/api/tests/realdb`, 228 tests) covers what mocks can't: concurrent refresh-token rotation, single-use password reset under concurrent redeems, the dedup engine's venue timezone/coordinate SQL and row lock, agreement between the app's local-date logic and Postgres `AT TIME ZONE` across DST, and the report paths: row locks and deadlock handling between report writes, event merges and deletes, and the report-reviewed notification scan. The CI test job applies all migrations to a PostgreSQL 16 service and runs it, failing if any test is skipped. Outside CI the lane refuses ports 5432-5434, and it always refuses a database whose name lacks `test`, so it can't touch a developer's local databases. It was last run locally against PostgreSQL 16 on 2026-12-07.
+A separate real-Postgres lane (`apps/api/tests/realdb`, 250 tests) covers what mocks can't: concurrent refresh-token rotation, logout ending the whole session family under a per-user session lock, single-use password reset under concurrent redeems, the dedup engine's venue timezone/coordinate SQL and row lock, agreement between the app's local-date logic and Postgres `AT TIME ZONE` across DST, and the report paths: row locks and deadlock handling between report writes, event merges and deletes, and the report-reviewed notification scan. The CI test job applies all migrations to a PostgreSQL 16 service and runs it, failing if any test is skipped. Outside CI the lane refuses ports 5432-5434, and it always refuses a database whose name lacks `test`, so it can't touch a developer's local databases. It was last run locally against PostgreSQL 16 on 2026-12-08.
