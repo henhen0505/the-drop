@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 
@@ -49,6 +50,7 @@ import {
   logoutSession,
   registerUser,
   requestPasswordReset,
+  resetLinkFor,
   resetPassword,
   revokeAllUserTokens,
   rotateRefreshToken,
@@ -1112,7 +1114,14 @@ describe('requestPasswordReset', () => {
   const devOnly = config.devOnly as { logResetLinks: boolean };
   const mutableConfig = config as { frontendUrl?: string };
   const originalFrontendUrl = mutableConfig.frontendUrl;
-  const user = { id: USER_ID, email: 'ada@example.com' };
+  const user = { id: USER_ID, email: 'ada@example.com', googleId: null, passwordHash: '$2b$12$x' };
+  const googleUser = {
+    id: USER_ID,
+    email: 'ada@example.com',
+    googleId: 'google-sub-1',
+    passwordHash: null,
+  };
+  const linkedUser = { ...googleUser, passwordHash: '$2b$12$x' };
 
   function logged(): string {
     return JSON.stringify([
@@ -1131,38 +1140,124 @@ describe('requestPasswordReset', () => {
     mutableConfig.frontendUrl = originalFrontendUrl;
   });
 
-  it('logs no reset link by default, so no token reaches a log line', async () => {
-    installFakeDb(db as never, [[user], []]);
+  it('a password account gets one reset token row and an issued line', async () => {
+    const { ops } = installFakeDb(db as never, [[user], []]);
     await requestPasswordReset('ada@example.com');
-    expect(logged()).not.toContain('reset-password');
-    expect(logged()).not.toContain('token=');
+
+    const inserts = insertsInto(ops, passwordResetTokens);
+    expect(inserts).toHaveLength(1);
+    expect(stepArg(inserts[0]!, 'values')).toMatchObject({
+      userId: USER_ID,
+      tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'password_reset_request', outcome: 'issued', userId: USER_ID },
+      expect.any(String),
+    );
   });
 
-  it('with DEV_LOG_RESET_LINKS on, logs a link on the configured frontend origin', async () => {
+  it('a Google-only account gets no reset token row and a google_account line', async () => {
+    const { ops } = installFakeDb(db as never, [[googleUser], []]);
+    await requestPasswordReset('ada@example.com');
+
+    expect(insertsInto(ops, passwordResetTokens)).toHaveLength(0);
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'password_reset_request', outcome: 'google_account', userId: USER_ID },
+      expect.any(String),
+    );
+  });
+
+  it('a Google account that also has a password hash gets no reset token row', async () => {
+    const { ops } = installFakeDb(db as never, [[linkedUser], []]);
+    await requestPasswordReset('ada@example.com');
+    expect(insertsInto(ops, passwordResetTokens)).toHaveLength(0);
+  });
+
+  it('an unknown email writes nothing and logs exactly the no_account event', async () => {
+    const { ops } = installFakeDb(db as never, [[]]);
+    await requestPasswordReset('nobody@example.com');
+
+    expect(insertsInto(ops, passwordResetTokens)).toHaveLength(0);
+    expect(vi.mocked(logger.info).mock.calls.map((c) => c[0])).toEqual([
+      { event: 'password_reset_request', outcome: 'no_account' },
+    ]);
+  });
+
+  it.each([
+    ['a password account', [[user], []]],
+    ['a Google account', [[googleUser], []]],
+    ['an unknown email', [[]]],
+  ])(
+    'logs no email, token, link or fragment for %s when DEV_LOG_RESET_LINKS is off',
+    async (_name, results) => {
+      installFakeDb(db as never, results);
+      await requestPasswordReset('ada@example.com');
+      const text = logged();
+      expect(text).toContain('password_reset_request');
+      expect(text).not.toContain('ada@example.com');
+      expect(text).not.toContain('token');
+      expect(text).not.toContain('reset-password');
+      expect(text).not.toContain('#');
+    },
+  );
+
+  it('with DEV_LOG_RESET_LINKS on, logs a fragment link on the configured frontend origin for the token it inserted', async () => {
     devOnly.logResetLinks = true;
     mutableConfig.frontendUrl = 'https://app.example';
-    installFakeDb(db as never, [[user], []]);
+    const { ops } = installFakeDb(db as never, [[user], []]);
     await requestPasswordReset('ada@example.com');
 
     const call = vi.mocked(logger.info).mock.calls.find((c) => 'resetUrl' in (c[0] as object));
     const url = new URL((call![0] as { resetUrl: string }).resetUrl);
     expect(url.origin).toBe('https://app.example');
     expect(url.pathname).toBe('/reset-password');
-    expect(url.searchParams.get('token')).toMatch(/^[0-9a-f]{64}$/);
+    expect(url.search).toBe('');
+    expect(url.hash).toMatch(/^#token=[0-9a-f]{64}$/);
+    const inserted = stepArg(insertsInto(ops, passwordResetTokens)[0]!, 'values') as {
+      tokenHash: string;
+    };
+    expect(createHash('sha256').update(url.hash.slice('#token='.length)).digest('hex')).toBe(
+      inserted.tokenHash,
+    );
   });
 
-  it('logs nothing for an unknown email, even with the flag on', async () => {
+  it('with DEV_LOG_RESET_LINKS on, a Google account gets a resetNotice line, no link and no insert', async () => {
+    devOnly.logResetLinks = true;
+    mutableConfig.frontendUrl = 'https://app.example';
+    const { ops } = installFakeDb(db as never, [[googleUser], []]);
+    await requestPasswordReset('ada@example.com');
+
+    const notices = vi
+      .mocked(logger.info)
+      .mock.calls.filter((c) => (c[0] as { resetNotice?: string }).resetNotice !== undefined);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]![0]).toEqual({ resetNotice: 'google_account', userId: USER_ID });
+    expect(logged()).not.toContain('resetUrl');
+    expect(insertsInto(ops, passwordResetTokens)).toHaveLength(0);
+  });
+
+  it('with DEV_LOG_RESET_LINKS on, an unknown email logs neither a link nor a notice', async () => {
     devOnly.logResetLinks = true;
     mutableConfig.frontendUrl = 'https://app.example';
     installFakeDb(db as never, [[]]);
     await requestPasswordReset('nobody@example.com');
-    expect(logger.info).not.toHaveBeenCalled();
+    expect(logged()).not.toContain('resetUrl');
+    expect(logged()).not.toContain('resetNotice');
+  });
+
+  it('resetLinkFor puts the token in the fragment, with or without a trailing slash on the origin', () => {
+    expect(resetLinkFor('https://app.example', 'ab12')).toBe(
+      'https://app.example/reset-password#token=ab12',
+    );
+    expect(resetLinkFor('https://app.example/', 'ab12')).toBe(
+      'https://app.example/reset-password#token=ab12',
+    );
   });
 });
 
 describe('resetPassword', () => {
-  /** Plain token read, then in the transaction: lock, consume, siblings, users, revoke-all's lock and UPDATE. */
-  const SUCCESS = [[{ userId: USER_ID }], [], [{ userId: USER_ID }], [], [], [], []];
+  /** Plain token read, then in the transaction: lock, consume, siblings, users (returns the row), revoke-all's lock and UPDATE. */
+  const SUCCESS = [[{ userId: USER_ID }], [], [{ userId: USER_ID }], [], [{ id: USER_ID }], [], []];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1273,6 +1368,46 @@ describe('resetPassword', () => {
     expect(params).toContain(USER_ID);
     const consumeSet = stepArg(ops[2]!, 'set') as { usedAt: Date };
     expect(stepArg(sibling, 'set')).toEqual({ usedAt: consumeSet.usedAt });
+  });
+
+  it('writes the password only where the account has no google_id, and returns the row', async () => {
+    const { ops } = installFakeDb(db as never, SUCCESS);
+    await resetPassword('raw-token', 'new-password-123');
+
+    const write = updatesOf(ops, users);
+    expect(write).toHaveLength(1);
+    const { sql, params } = whereOf(write[0], dialect);
+    expect(sql).toContain('"id" = $');
+    expect(sql).toContain('"google_id" is null');
+    expect(params).toContain(USER_ID);
+    expect(write[0]!.steps.some((st) => st.name === 'returning')).toBe(true);
+  });
+
+  it('refuses a Google account with the same error: commits the consume and the sibling burn, writes nothing else, logs a warn', async () => {
+    const { ops } = installFakeDb(db as never, [
+      [{ userId: USER_ID }],
+      [],
+      [{ userId: USER_ID }],
+      [],
+      [],
+    ]);
+    const err = await resetPassword('raw-token', 'new-password-123').catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe('Invalid or expired reset token');
+    expect(ops.map((o) => (o.root === 'update' ? o.steps[0]!.args[0] : o.root))).toEqual([
+      'select',
+      'execute',
+      passwordResetTokens,
+      passwordResetTokens,
+      users,
+    ]);
+    // The transaction resolved (a commit); it did not throw (a rollback of the burn).
+    await expect(vi.mocked(db.transaction).mock.results[0]!.value).resolves.toBe('refused_google');
+    expect(logger.warn).toHaveBeenCalledWith(
+      { event: 'password_reset', outcome: 'refused_google', userId: USER_ID },
+      expect.any(String),
+    );
   });
 
   it('maps a 40P01 deadlock to the invalid-token error and logs it at error with the user id', async () => {

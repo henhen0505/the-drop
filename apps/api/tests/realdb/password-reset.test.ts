@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import supertest from 'supertest';
 import { eq, inArray, sql } from 'drizzle-orm';
+import { createApp } from '../../src/app';
 import { db, pool } from '../../src/db/client';
 import { passwordResetTokens, refreshTokens } from '../../src/db/schema/auth';
 import { users } from '../../src/db/schema/users';
@@ -10,7 +12,10 @@ import {
   logoutSession,
   resetPassword,
 } from '../../src/modules/auth/auth.service';
+import { acquireUserSessionLock } from '../../src/modules/auth/session-lock';
+import { settleDetached } from '../../src/utils/detached';
 import { ValidationError } from '../../src/utils/errors';
+import { logger } from '../../src/utils/logger';
 import { pgErrorCode } from '../../src/utils/pg-error';
 
 // Real Postgres, migrations applied (see vitest.realdb.config.ts). Mocks can't prove that the
@@ -30,15 +35,16 @@ function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-async function makeUser(): Promise<string> {
-  // Cost 4 keeps setup fast; resetPassword writes its own cost-12 hash.
-  const passwordHash = await bcrypt.hash(OLD_PASSWORD, 4);
+async function makeUser({ googleId }: { googleId?: string } = {}): Promise<string> {
+  // Cost 4 keeps setup fast; resetPassword writes its own cost-12 hash. A Google row has none.
+  const passwordHash = googleId ? null : await bcrypt.hash(OLD_PASSWORD, 4);
   const [user] = await db
     .insert(users)
     .values({
       email: `realdb-${randomUUID()}@example.test`,
       displayName: 'Realdb User',
       passwordHash,
+      googleId: googleId ?? null,
     })
     .returning({ id: users.id });
   if (!user) throw new Error('user insert returned no row');
@@ -66,6 +72,15 @@ async function passwordHashOf(userId: string): Promise<string> {
     .from(users)
     .where(eq(users.id, userId));
   if (!row?.passwordHash) throw new Error('user has no password hash');
+  return row.passwordHash;
+}
+
+async function passwordHashOrNull(userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!row) throw new Error('user vanished');
   return row.passwordHash;
 }
 
@@ -566,5 +581,120 @@ describe('resetPassword against real Postgres', () => {
     const sessions = await tokensOf(userId);
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toMatchObject({ tokenHash: sha256(session.rawToken), revokedAt: null });
+  });
+
+  it('refuses a Google row with the invalid-token error, burns its tokens in one commit, and revokes nothing (RD-9)', async () => {
+    const userId = await makeUser({ googleId: `realdb-sub-${randomUUID()}` });
+    const session = await createRefreshToken(userId, db);
+    const tokenA = await makeResetToken(userId);
+    const tokenB = await makeResetToken(userId);
+
+    const err = await resetPassword(tokenA, NEW_PASSWORD).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).message).toBe(INVALID);
+    expect(await passwordHashOrNull(userId)).toBeNull();
+    // Burned, not rolled back: both tokens are used, written by one transaction.
+    expect((await resetRow(tokenA)).usedAt).not.toBeNull();
+    expect((await resetRow(tokenB)).usedAt).not.toBeNull();
+    const { rows } = await db.execute<{ xmin: string }>(sql`
+      SELECT xmin::text AS xmin FROM password_reset_tokens WHERE user_id = ${userId}
+    `);
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.xmin)).size).toBe(1);
+    const sessions = await tokensOf(userId);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({ tokenHash: sha256(session.rawToken), revokedAt: null });
+  });
+
+  it('sees a google_id committed while the reset waited on the session lock (RD-10)', async () => {
+    const userId = await makeUser();
+    const session = await createRefreshToken(userId, db);
+    const rawToken = await makeResetToken(userId);
+    const hashBefore = await passwordHashOf(userId);
+    const warn = vi.spyOn(logger, 'warn');
+
+    // The holder takes S as production does, lets the reset queue behind it, then links a Google
+    // identity and commits. The reset's UPDATE runs after that commit and must see it.
+    let holdingPid!: (pid: number) => void;
+    const holding = new Promise<number>((resolve) => {
+      holdingPid = resolve;
+    });
+    let proceed!: () => void;
+    const proceeded = new Promise<void>((resolve) => {
+      proceed = resolve;
+    });
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '8s'`); // hang guard
+      await acquireUserSessionLock(tx, userId);
+      const { rows } = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
+      holdingPid(rows[0]!.pid);
+      await proceeded;
+      await tx
+        .update(users)
+        .set({ googleId: `realdb-linked-${randomUUID()}` })
+        .where(eq(users.id, userId));
+    });
+    const holderOutcome = holder.then(
+      () => 'ok' as const,
+      (e: unknown) => e,
+    );
+    let warned: unknown[][] = [];
+    let reset: Promise<unknown> | undefined;
+    let waited: number | undefined;
+    let result: unknown;
+    try {
+      const pid = await Promise.race([holding, holderOutcome.then((e) => Promise.reject(e))]);
+      reset = outcome(resetPassword(rawToken, NEW_PASSWORD));
+      waited = await waiterOn(pid, reset);
+      proceed();
+      expect(await holderOutcome).toBe('ok');
+      result = await reset;
+    } finally {
+      proceed();
+      await holderOutcome;
+      await reset;
+      warned = [...warn.mock.calls];
+      warn.mockRestore();
+    }
+
+    expect(waited, 'resetPassword never blocked on the S holder').toBeDefined();
+    expect(result).toBeInstanceOf(ValidationError);
+    expect((result as ValidationError).message).toBe(INVALID);
+    expect(await passwordHashOf(userId)).toBe(hashBefore);
+    expect((await resetRow(rawToken)).usedAt).not.toBeNull();
+    const [row] = await tokensOf(userId);
+    expect(row).toMatchObject({ tokenHash: sha256(session.rawToken), revokedAt: null });
+    expect(warned).toContainEqual([
+      { event: 'password_reset', outcome: 'refused_google', userId },
+      expect.any(String),
+    ]);
+  });
+
+  it('answers forgot-password with identical 200 bodies for a password user, a Google user and an unknown address, and mints a token only for the first (RD-11)', async () => {
+    const passwordUser = await makeUser();
+    const googleUser = await makeUser({ googleId: `realdb-sub-${randomUUID()}` });
+    const emails = await db
+      .select({ id: users.id, email: users.email })
+      .from(users)
+      .where(inArray(users.id, [passwordUser, googleUser]));
+    const emailOf = (id: string) => emails.find((u) => u.id === id)!.email;
+    const app = createApp();
+
+    const bodies: string[] = [];
+    for (const email of [
+      emailOf(passwordUser),
+      emailOf(googleUser),
+      `realdb-unknown-${randomUUID()}@example.test`,
+    ]) {
+      const res = await supertest(app).post('/api/v1/auth/forgot-password').send({ email });
+      expect(res.status).toBe(200);
+      bodies.push(res.text);
+    }
+    await settleDetached();
+
+    expect(new Set(bodies).size).toBe(1);
+    expect(await resetRowsOf(passwordUser)).toHaveLength(1);
+    expect(await resetRowsOf(googleUser)).toHaveLength(0);
   });
 });

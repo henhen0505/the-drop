@@ -100,14 +100,15 @@ test.describe('password reset', () => {
     const link = new URL(await waitForResetLink(offset));
     expect(`${link.origin}${link.pathname}`).toBe(`${WEB_URL}/reset-password`);
 
+    const token = new URLSearchParams(link.hash.slice(1)).get('token');
     const reset = await page.request.post('/api/v1/auth/reset-password', {
-      data: { token: link.searchParams.get('token'), newPassword },
+      data: { token, newPassword },
     });
     expect(reset.status(), await reset.text()).toBe(200);
 
     // A used token is refused.
     const replay = await page.request.post('/api/v1/auth/reset-password', {
-      data: { token: link.searchParams.get('token'), newPassword: 'third-password-1' },
+      data: { token, newPassword: 'third-password-1' },
     });
     expect(replay.status()).toBe(400);
 
@@ -124,7 +125,7 @@ test.describe('password reset', () => {
   test('the login page offers a reset, and the reset link opens a form', async ({ page }) => {
     await page.goto('/login');
     await expect(page.getByRole('link', { name: /forgot/i })).toBeVisible();
-    await page.goto('/reset-password?token=placeholder');
+    await page.goto('/reset-password#token=placeholder');
     await expect(page.getByLabel(/new password/i)).toBeVisible();
   });
 });

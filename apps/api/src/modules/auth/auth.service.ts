@@ -670,11 +670,41 @@ export async function loginOrRegisterWithGoogle(idToken: string): Promise<Google
   return { ...(await issueAuthResult(created, { googleId })), isNewUser: true };
 }
 
+/** The reset link. The token is in the fragment: never sent to a server, a CDN log or a Referer. */
+export function resetLinkFor(frontendUrl: string, rawToken: string): string {
+  const url = new URL('/reset-password', frontendUrl);
+  url.hash = `token=${rawToken}`;
+  return url.toString();
+}
+
+/**
+ * Must only run detached (utils/detached.ts, from the controller): how long it takes depends on
+ * whether the account exists, so awaiting it before the response would be an account-existence
+ * timing oracle. An account with a google_id gets no reset token (V1.9): it signs in with Google.
+ * Every outcome logs without the submitted email.
+ */
 export async function requestPasswordReset(email: string): Promise<void> {
   const user = await findUserByEmail(email);
   if (!user) {
-    randomBytes(32).toString('hex');
-    hashToken('dummy');
+    logger.info(
+      { event: 'password_reset_request', outcome: 'no_account' },
+      'Password reset requested: no account',
+    );
+    return;
+  }
+
+  if (user.googleId !== null) {
+    logger.info(
+      { event: 'password_reset_request', outcome: 'google_account', userId: user.id },
+      'Password reset requested: Google account',
+    );
+    // Local-dev only, like the link below. When email ships, this branch sends "use Continue with Google".
+    if (config.devOnly.logResetLinks) {
+      logger.info(
+        { resetNotice: 'google_account', userId: user.id },
+        'Password reset not issued: Google account (DEV_LOG_RESET_LINKS)',
+      );
+    }
     return;
   }
 
@@ -687,12 +717,19 @@ export async function requestPasswordReset(email: string): Promise<void> {
     expiresAt,
   });
 
+  logger.info(
+    { event: 'password_reset_request', outcome: 'issued', userId: user.id },
+    'Password reset requested',
+  );
+
   // Local-dev only: DEV_LOG_RESET_LINKS is refused at boot in production and on any SSM host, so
-  // the raw reset token can never reach a deployed environment's logs.
+  // the raw reset token can never reach a deployed environment's logs. When email ships, the
+  // send goes here.
   if (config.devOnly.logResetLinks && config.frontendUrl) {
-    const url = new URL('/reset-password', config.frontendUrl);
-    url.searchParams.set('token', rawToken);
-    logger.info({ resetUrl: url.toString() }, 'Password reset link (DEV_LOG_RESET_LINKS)');
+    logger.info(
+      { resetUrl: resetLinkFor(config.frontendUrl, rawToken) },
+      'Password reset link (DEV_LOG_RESET_LINKS)',
+    );
   }
 }
 
@@ -702,7 +739,10 @@ export async function requestPasswordReset(email: string): Promise<void> {
  * so the loser of two concurrent redeems waits for the winner's commit, re-checks `used_at IS NULL`
  * against the new row version and matches nothing. The consume, password write and session revoke
  * commit together: a failure after the consume rolls the consume back, so the token is not burned
- * without a reset. Every non-match (unknown, used, expired) throws the same error.
+ * without a reset. Every non-match (unknown, used, expired) throws the same error. So does a token
+ * whose account has a google_id (V1.9): that token is consumed along with the account's other unused
+ * tokens (the transaction commits through an outcome return, it is not rolled back), no password is
+ * written and no session is revoked.
  */
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   const tokenHash = hashToken(token);
@@ -726,8 +766,9 @@ export async function resetPassword(token: string, newPassword: string): Promise
 
   const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
 
+  let outcome: 'reset' | 'refused_google';
   try {
-    await db.transaction(async (tx) => {
+    outcome = await db.transaction(async (tx) => {
       await acquireUserSessionLock(tx, userId);
 
       // App clock, not SQL now(): expiresAt is app-clock too.
@@ -759,9 +800,20 @@ export async function resetPassword(token: string, newPassword: string): Promise
         .set({ usedAt: now })
         .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
 
-      await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
+      // V1.9: the Google check is the write's own predicate, so it runs under S and sees any google_id
+      // committed before it. A refusal returns (it does not throw), so the consume and the sibling
+      // burn commit: a refused token is dead for good. No session is revoked on a refusal.
+      const [written] = await tx
+        .update(users)
+        .set({ passwordHash, updatedAt: now })
+        .where(and(eq(users.id, userId), isNull(users.googleId)))
+        .returning({ id: users.id });
+      if (!written) {
+        return 'refused_google' as const;
+      }
 
       await revokeAllUserTokens(userId, 'PASSWORD_RESET', tx);
+      return 'reset' as const;
     });
   } catch (err) {
     // Under S two redeems for one user serialize, so this can only be a lock-order regression:
@@ -775,5 +827,13 @@ export async function resetPassword(token: string, newPassword: string): Promise
       throw invalid();
     }
     throw err;
+  }
+
+  if (outcome === 'refused_google') {
+    logger.warn(
+      { event: 'password_reset', outcome: 'refused_google', userId },
+      'Password reset refused: Google account',
+    );
+    throw invalid();
   }
 }

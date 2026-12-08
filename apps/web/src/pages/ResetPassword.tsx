@@ -13,8 +13,9 @@ export default function ResetPassword() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Read once and kept only here: the effect below removes it from the URL.
-  const [token] = useState(() => new URLSearchParams(location.search).get('token') || null);
+  // The token is in the fragment, which never reaches a server or a Referer. Read once and kept
+  // only here: the effect below removes it from the URL.
+  const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get('token') || null);
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);

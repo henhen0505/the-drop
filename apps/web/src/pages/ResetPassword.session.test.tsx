@@ -28,7 +28,7 @@ describe('ResetPassword with the real session', () => {
         <Route path="/login" element={<tab.Login />} />
         <Route path="/" element={<p>home</p>} />
       </Routes>,
-      { route: '/reset-password?token=tok-1' },
+      { route: '/reset-password#token=tok-1' },
     );
     return tab;
   }

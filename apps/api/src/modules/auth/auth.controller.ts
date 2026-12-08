@@ -1,5 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { config } from '../../config/index';
+import { runDetached } from '../../utils/detached';
 import { UnauthorizedError } from '../../utils/errors';
 import * as authService from './auth.service';
 
@@ -94,10 +95,13 @@ export const google = asyncHandler(async (req, res) => {
 });
 
 export const forgotPassword = asyncHandler(async (req, res) => {
-  await authService.requestPasswordReset(req.body.email);
+  const email: string = req.body.email; // already emailSchema-parsed by validate
   res.status(200).json({
     data: { message: 'If the email exists, a reset link was sent.' },
   });
+  // N5: the lookup and insert (and, later, the email) run after the response, so the response is
+  // the same, in content and timing, for every address.
+  runDetached('password_reset_request', () => authService.requestPasswordReset(email));
 });
 
 export const resetPassword = asyncHandler(async (req, res) => {

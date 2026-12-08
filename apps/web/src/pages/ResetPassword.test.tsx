@@ -45,7 +45,13 @@ describe('ResetPassword', () => {
   });
 
   function renderAt(url: string, auth: AuthContextValue = authValue()) {
-    const visited: { pathname: string; search: string; state: unknown; type: string }[] = [];
+    const visited: {
+      pathname: string;
+      search: string;
+      hash: string;
+      state: unknown;
+      type: string;
+    }[] = [];
     function Recorder() {
       const location = useLocation();
       const type = useNavigationType();
@@ -53,6 +59,7 @@ describe('ResetPassword', () => {
         visited.push({
           pathname: location.pathname,
           search: location.search,
+          hash: location.hash,
           state: location.state,
           type,
         });
@@ -83,13 +90,14 @@ describe('ResetPassword', () => {
 
   const posts = () => apiMock.history.post;
 
-  it('strips the token from the router location after mount but still sends it', async () => {
+  it('strips the token from the router location after mount but still sends it (W1)', async () => {
     apiMock.onPost('/auth/reset-password').reply(200, { data: { message: 'ok' } });
-    const visited = renderAt('/reset-password?token=secret-token');
+    const visited = renderAt('/reset-password#token=secret-token');
 
     const last = visited.at(-1)!;
     expect(last.pathname).toBe('/reset-password');
     expect(last.search).toBe('');
+    expect(last.hash).toBe('');
     // A replace, so the token isn't left in a history entry.
     expect(last.type).toBe('REPLACE');
 
@@ -100,8 +108,21 @@ describe('ResetPassword', () => {
     });
   });
 
-  it.each(['/reset-password', '/reset-password?token='])(
-    'shows the incomplete-link state and no form for %s',
+  it('treats a ?token= link as incomplete, posts nothing, and still strips the URL (W2)', async () => {
+    const visited = renderAt('/reset-password?token=secret-token');
+
+    expect(
+      screen.getByText('This reset link is incomplete. Request a new one.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+    const last = visited.at(-1)!;
+    expect(last.search).toBe('');
+    expect(last.type).toBe('REPLACE');
+  });
+
+  it.each(['/reset-password', '/reset-password#token=', '/reset-password#'])(
+    'shows the incomplete-link state and no form for %s (W3)',
     (url) => {
       renderAt(url);
 
@@ -123,7 +144,7 @@ describe('ResetPassword', () => {
   ])(
     'a %s password shows its inline error and sends nothing',
     async (_name, pw, confirm, message) => {
-      renderAt('/reset-password?token=t');
+      renderAt('/reset-password#token=t');
       await submit(pw, confirm);
 
       expect(screen.getByText(message)).toBeInTheDocument();
@@ -135,12 +156,13 @@ describe('ResetPassword', () => {
   it('a 200 goes to /login with the notice and does not log out when signed out', async () => {
     apiMock.onPost('/auth/reset-password').reply(200, { data: { message: 'ok' } });
     const auth = authValue();
-    const visited = renderAt('/reset-password?token=t', auth);
+    const visited = renderAt('/reset-password#token=t', auth);
     await submit('password1');
 
     expect(visited.at(-1)).toEqual({
       pathname: '/login',
       search: '',
+      hash: '',
       type: 'REPLACE',
       state: { notice: 'Your password was changed. Log in with your new password.' },
     });
@@ -150,7 +172,7 @@ describe('ResetPassword', () => {
   it('a 200 logs the signed-in tab out before going to /login', async () => {
     apiMock.onPost('/auth/reset-password').reply(200, { data: { message: 'ok' } });
     const auth = authValue({ user: ADA, isAuthenticated: true, canSignIn: false });
-    const visited = renderAt('/reset-password?token=t', auth);
+    const visited = renderAt('/reset-password#token=t', auth);
     await submit('password1');
 
     expect(auth.logout).toHaveBeenCalledTimes(1);
@@ -164,7 +186,7 @@ describe('ResetPassword', () => {
   ])('a 200 with %s body is not a reset: generic error, form kept, no logout', async (_n, body) => {
     apiMock.onPost('/auth/reset-password').reply(200, body);
     const auth = authValue({ user: ADA, isAuthenticated: true, canSignIn: false });
-    const visited = renderAt('/reset-password?token=t', auth);
+    const visited = renderAt('/reset-password#token=t', auth);
     await submit('password1');
 
     expect(screen.getByText('Something went wrong. Please try again.')).toBeInTheDocument();
@@ -174,7 +196,7 @@ describe('ResetPassword', () => {
   });
 
   it('is disabled and submits nothing while the session restore runs', async () => {
-    renderAt('/reset-password?token=t', authValue({ isLoading: true, canSignIn: false }));
+    renderAt('/reset-password#token=t', authValue({ isLoading: true, canSignIn: false }));
     expect(screen.getByRole('button', { name: /reset password/i })).toBeDisabled();
     await submit('password1');
     expect(posts()).toHaveLength(0);
@@ -184,7 +206,7 @@ describe('ResetPassword', () => {
     apiMock
       .onPost('/auth/reset-password')
       .reply(400, { error: { code: 'BAD_REQUEST', message: 'Invalid or expired reset token' } });
-    renderAt('/reset-password?token=t');
+    renderAt('/reset-password#token=t');
     await submit('password1');
 
     expect(screen.getByText('This reset link is invalid or has expired.')).toBeInTheDocument();
@@ -199,7 +221,7 @@ describe('ResetPassword', () => {
     apiMock
       .onPost('/auth/reset-password')
       .reply(429, { error: { code: 'RATE_LIMITED', message: 'Too many requests' } });
-    renderAt('/reset-password?token=t');
+    renderAt('/reset-password#token=t');
     await submit('password1');
 
     expect(screen.getByText('Too many requests')).toBeInTheDocument();
@@ -208,7 +230,7 @@ describe('ResetPassword', () => {
 
   it('a network error keeps the form and the token for a retry', async () => {
     apiMock.onPost('/auth/reset-password').networkError();
-    renderAt('/reset-password?token=keep-me');
+    renderAt('/reset-password#token=keep-me');
     await submit('password1');
 
     expect(screen.getByText('Something went wrong. Please try again.')).toBeInTheDocument();
@@ -222,7 +244,7 @@ describe('ResetPassword', () => {
 
   it('disables the button while the request is in flight', async () => {
     apiMock.onPost('/auth/reset-password').reply(() => new Promise(() => undefined));
-    renderAt('/reset-password?token=t');
+    renderAt('/reset-password#token=t');
     await submit('password1');
 
     expect(screen.getByRole('button')).toBeDisabled();

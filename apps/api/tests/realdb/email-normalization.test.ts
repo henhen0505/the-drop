@@ -12,6 +12,7 @@ import { createApp } from '../../src/app';
 import { db, pool } from '../../src/db/client';
 import { passwordResetTokens } from '../../src/db/schema/auth';
 import { users } from '../../src/db/schema/users';
+import { settleDetached } from '../../src/utils/detached';
 import { pgErrorCode, pgErrorConstraint } from '../../src/utils/pg-error';
 
 // Real Postgres, migrations applied (see vitest.realdb.config.ts). P-G2: every stored email is trimmed
@@ -88,6 +89,7 @@ describe('email normalization through the API (P-G2)', () => {
         .post('/api/v1/auth/forgot-password')
         .send({ email: typed });
       expect(forgot.status).toBe(200);
+      await settleDetached(); // the insert runs after the response
       expect(await resetRowCount(userId), `reset for ${JSON.stringify(typed)}`).toBe(before + 1);
     }
   });

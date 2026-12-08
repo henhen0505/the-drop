@@ -96,6 +96,8 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
 import { createApp } from '../../src/app';
 import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
+import { settleDetached } from '../../src/utils/detached';
+import { logger } from '../../src/utils/logger';
 import {
   ConflictError,
   NotImplementedError,
@@ -104,6 +106,10 @@ import {
 } from '../../src/utils/errors';
 
 const app = createApp();
+
+// forgot-password hands its work to runDetached after the response; let it finish before the next
+// test clears the mocks (the same-origin blocks below POST forgot-password too).
+afterEach(() => settleDetached());
 
 describe('POST /api/v1/auth/register', () => {
   beforeEach(() => {
@@ -452,12 +458,68 @@ describe('POST /api/v1/auth/forgot-password', () => {
     expect(res.body.data.message).toContain('reset link');
   });
 
-  it('returns 400 for an invalid email', async () => {
+  it('returns 400 for an invalid email, and never calls the service', async () => {
     const res = await supertest(app)
       .post('/api/v1/auth/forgot-password')
       .send({ email: 'not-an-email' });
 
     expect(res.status).toBe(400);
+    await settleDetached();
+    expect(authService.requestPasswordReset).not.toHaveBeenCalled();
+  });
+
+  it('answers before the account work finishes (N5), then runs it with the parsed email', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(authService.requestPasswordReset).mockReturnValue(pending);
+
+    try {
+      const res = await supertest(app)
+        .post('/api/v1/auth/forgot-password')
+        .timeout({ response: 1000 })
+        .send({ email: ' Ada@Example.COM ' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        data: { message: 'If the email exists, a reset link was sent.' },
+      });
+    } finally {
+      finish();
+    }
+    await settleDetached();
+    expect(authService.requestPasswordReset).toHaveBeenCalledTimes(1);
+    expect(authService.requestPasswordReset).toHaveBeenCalledWith('ada@example.com');
+  });
+
+  it('returns the same 200 when the account work fails, and logs the failure (N5)', async () => {
+    const boom = new Error('db down');
+    vi.mocked(authService.requestPasswordReset).mockRejectedValue(boom);
+    const logError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    try {
+      const res = await supertest(app)
+        .post('/api/v1/auth/forgot-password')
+        .timeout({ response: 1000 })
+        .send({ email: 'anyone@test.com' });
+      await settleDetached();
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        data: { message: 'If the email exists, a reset link was sent.' },
+      });
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'detached_task',
+          task: 'password_reset_request',
+          outcome: 'failed',
+        }),
+        expect.any(String),
+      );
+    } finally {
+      logError.mockRestore();
+    }
   });
 });
 
