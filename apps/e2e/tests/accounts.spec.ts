@@ -121,8 +121,7 @@ test.describe('password reset', () => {
     ).toBeVisible();
   });
 
-  // App gap (auth): the web app has no forgot-password or /reset-password page, so the link 404s.
-  test.fixme('the login page offers a reset, and the reset link opens a form', async ({ page }) => {
+  test('the login page offers a reset, and the reset link opens a form', async ({ page }) => {
     await page.goto('/login');
     await expect(page.getByRole('link', { name: /forgot/i })).toBeVisible();
     await page.goto('/reset-password?token=placeholder');

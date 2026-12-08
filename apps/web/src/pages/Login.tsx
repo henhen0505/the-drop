@@ -6,6 +6,7 @@ import styles from './AuthForm.module.css';
 
 interface LocationState {
   from?: { pathname: string };
+  notice?: string;
 }
 
 export default function Login() {
@@ -32,8 +33,8 @@ export default function Login() {
 
     try {
       await login(email, password);
-      const state = location.state as LocationState | null;
-      navigate(state?.from?.pathname ?? '/', { replace: true });
+      const from = (location.state as LocationState | null)?.from?.pathname;
+      navigate(from ?? '/', { replace: true });
     } catch (err) {
       setSignInStarted(false);
       if (err instanceof ApiRequestError) {
@@ -46,8 +47,9 @@ export default function Login() {
     }
   }
 
+  const state = location.state as LocationState | null;
+
   if (isAuthenticated && !signInStarted) {
-    const state = location.state as LocationState | null;
     return <Navigate to={state?.from?.pathname ?? '/'} replace />;
   }
 
@@ -55,6 +57,11 @@ export default function Login() {
     <div className={styles.wrapper}>
       <div className={styles.card}>
         <h1 className={styles.title}>Log in</h1>
+        {state?.notice && (
+          <p role="status" className={styles.notice}>
+            {state.notice}
+          </p>
+        )}
         <form onSubmit={handleSubmit} noValidate>
           <div className={styles.field}>
             <label htmlFor="email">Email</label>
@@ -85,6 +92,9 @@ export default function Login() {
             {isSubmitting ? 'Logging in...' : 'Log in'}
           </button>
         </form>
+        <p className={styles.footer}>
+          <Link to="/forgot-password">Forgot password?</Link>
+        </p>
         <p className={styles.footer}>
           Don&apos;t have an account? <Link to="/register">Register</Link>
         </p>

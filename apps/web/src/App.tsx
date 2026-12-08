@@ -19,6 +19,7 @@ import AdminVenues from './pages/admin/AdminVenues';
 import ArtistProfile from './pages/ArtistProfile';
 import EventDetail from './pages/EventDetail';
 import EventDiscovery from './pages/EventDiscovery';
+import ForgotPassword from './pages/ForgotPassword';
 import GuidePage from './pages/GuidePage';
 import Guides from './pages/Guides';
 import Home from './pages/Home';
@@ -30,6 +31,7 @@ import Notifications from './pages/Notifications';
 import Profile from './pages/Profile';
 import PromoterApply from './pages/PromoterApply';
 import Register from './pages/Register';
+import ResetPassword from './pages/ResetPassword';
 import SearchResults from './pages/SearchResults';
 import SubmitEvent from './pages/SubmitEvent';
 import VenueProfile from './pages/VenueProfile';
@@ -40,6 +42,8 @@ function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/" element={<PageLayout />}>
         <Route index element={<Home />} />
         <Route path="events" element={<EventDiscovery />} />

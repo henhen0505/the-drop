@@ -166,3 +166,49 @@ describe('Login redirects', () => {
     expect(page.paths).toEqual(['/login']);
   });
 });
+
+describe('Login reset link and notice', () => {
+  function renderLogin(state?: unknown) {
+    const auth = {
+      user: null,
+      isAuthenticated: false,
+      isLoading: false,
+      canSignIn: true,
+      logoutPending: false,
+      logoutFailed: false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      loginWithGoogle: vi.fn(),
+      retryLogout: vi.fn(),
+      updateUser: vi.fn(),
+    } as AuthContextValue;
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state }]}>
+        <AuthContext.Provider value={auth}>
+          <Login />
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('links to /forgot-password', () => {
+    renderLogin();
+    expect(screen.getByRole('link', { name: /forgot/i })).toHaveAttribute(
+      'href',
+      '/forgot-password',
+    );
+  });
+
+  it('shows the notice from location.state as a status line', () => {
+    renderLogin({ notice: 'Your password was changed. Log in with your new password.' });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Your password was changed. Log in with your new password.',
+    );
+  });
+
+  it('shows no status line without a notice', () => {
+    renderLogin();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});

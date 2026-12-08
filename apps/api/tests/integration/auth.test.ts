@@ -474,6 +474,8 @@ describe('POST /api/v1/auth/reset-password', () => {
       .send({ token: 'valid-token', newPassword: 'newpass123' });
 
     expect(res.status).toBe(200);
+    // The web reset page treats a 2xx without this message as a failure.
+    expect(res.body.data.message).toEqual(expect.any(String));
   });
 
   it('returns 400 for short password', async () => {

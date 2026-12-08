@@ -50,6 +50,12 @@
   margin-bottom: var(--space-4);
 }
 
+.notice {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin-bottom: var(--space-4);
+}
+
 .submit {
   width: 100%;
   background-color: var(--color-accent);
