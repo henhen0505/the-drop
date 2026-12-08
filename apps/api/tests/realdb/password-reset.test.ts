@@ -7,8 +7,8 @@ import { passwordResetTokens, refreshTokens } from '../../src/db/schema/auth';
 import { users } from '../../src/db/schema/users';
 import {
   createRefreshToken,
+  logoutSession,
   resetPassword,
-  revokeRefreshToken,
 } from '../../src/modules/auth/auth.service';
 import { ValidationError } from '../../src/utils/errors';
 import { pgErrorCode } from '../../src/utils/pg-error';
@@ -301,7 +301,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('rejects an expired token with the invalid-token error and changes nothing (RD-2)', async () => {
     const userId = await makeUser();
-    await createRefreshToken(userId);
+    await createRefreshToken(userId, db);
     const rawToken = await makeResetToken(userId, { expiresAt: new Date(Date.now() - 1000) });
     const hashBefore = await passwordHashOf(userId);
     const sessionsBefore = await tokensOf(userId);
@@ -318,7 +318,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('rejects a used token, and an unknown one, with the same error and changes nothing (RD-2)', async () => {
     const userId = await makeUser();
-    await createRefreshToken(userId);
+    await createRefreshToken(userId, db);
     const rawToken = await makeResetToken(userId, { usedAt: new Date(Date.now() - 60_000) });
     const hashBefore = await passwordHashOf(userId);
     const sessionsBefore = await tokensOf(userId);
@@ -337,7 +337,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('rolls the consume back when the password write fails, so the token stays redeemable (RD-3)', async () => {
     const userId = await makeUser();
-    await createRefreshToken(userId);
+    await createRefreshToken(userId, db);
     const rawToken = await makeResetToken(userId);
     const hashBefore = await passwordHashOf(userId);
     const sessionsBefore = await tokensOf(userId);
@@ -358,7 +358,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('rolls the consume and the password write back when the session revoke fails (RD-3)', async () => {
     const userId = await makeUser();
-    await createRefreshToken(userId);
+    await createRefreshToken(userId, db);
     const rawToken = await makeResetToken(userId);
     const hashBefore = await passwordHashOf(userId);
     const sessionsBefore = await tokensOf(userId);
@@ -379,16 +379,16 @@ describe('resetPassword against real Postgres', () => {
   it('revokes every live session of the user in the same commit as the reset, and no one else’s (RD-4)', async () => {
     const userId = await makeUser();
     const otherId = await makeUser();
-    const liveA = await createRefreshToken(userId);
-    const liveB = await createRefreshToken(userId);
-    const loggedOut = await createRefreshToken(userId);
-    await revokeRefreshToken(sha256(loggedOut.rawToken), 'LOGOUT');
+    const liveA = await createRefreshToken(userId, db);
+    const liveB = await createRefreshToken(userId, db);
+    const loggedOut = await createRefreshToken(userId, db);
+    await logoutSession(loggedOut.rawToken, userId);
     const loggedOutAt = new Date(Date.now() - 60 * 60 * 1000);
     await db
       .update(refreshTokens)
       .set({ revokedAt: loggedOutAt })
       .where(eq(refreshTokens.tokenHash, sha256(loggedOut.rawToken)));
-    await createRefreshToken(otherId);
+    await createRefreshToken(otherId, db);
     const rawToken = await makeResetToken(userId);
 
     await resetPassword(rawToken, NEW_PASSWORD);
@@ -422,7 +422,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('lets a waiting redeem through when the transaction holding the token rolls back (RD-5)', async () => {
     const userId = await makeUser();
-    const session = await createRefreshToken(userId);
+    const session = await createRefreshToken(userId, db);
     const rawToken = await makeResetToken(userId);
 
     // T1 runs the conditional consume by hand and holds its transaction open.
@@ -508,7 +508,7 @@ describe('resetPassword against real Postgres', () => {
 
   it('answers 400 when two links of one user deadlock on each other, and leaves both used (RD-8)', async () => {
     const userId = await makeUser();
-    const session = await createRefreshToken(userId);
+    const session = await createRefreshToken(userId, db);
     const tokenA = await makeResetToken(userId);
     const tokenB = await makeResetToken(userId);
     const hashBefore = await passwordHashOf(userId);

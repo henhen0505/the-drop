@@ -53,7 +53,7 @@ afterAll(async () => {
 describe('rotateRefreshToken against real Postgres', () => {
   it('lets exactly one of two concurrent refreshes win; the other gets the grace 401 and nothing is revoked', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
 
     const { won, lost } = await settle([
       rotateRefreshToken(rawToken),
@@ -77,7 +77,7 @@ describe('rotateRefreshToken against real Postgres', () => {
 
   it('keeps that to one winner under heavier contention', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
 
     const { won, lost } = await settle(
       Array.from({ length: 8 }, () => rotateRefreshToken(rawToken)),
@@ -96,7 +96,7 @@ describe('rotateRefreshToken against real Postgres', () => {
 
   it('keeps the new session usable after a grace-window replay', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
     const first = await rotateRefreshToken(rawToken);
 
     await expect(rotateRefreshToken(rawToken)).rejects.toMatchObject({
@@ -109,8 +109,8 @@ describe('rotateRefreshToken against real Postgres', () => {
 
   it('revokes every session when a rotated token is replayed past the grace window', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
-    const otherDevice = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
+    const otherDevice = await createRefreshToken(userId, db);
     const rotated = await rotateRefreshToken(rawToken);
 
     // Age the revocation past JWT_REFRESH_REUSE_GRACE_SECONDS (default 30 s).
@@ -135,7 +135,7 @@ describe('rotateRefreshToken against real Postgres', () => {
 
   it('rotates atomically: a failed insert rolls the revocation back', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
 
     // Fail any new refresh_tokens insert for this user only. `userId` comes from gen_random_uuid()
     // in Postgres, and DDL can't take bind parameters, so check its shape before inlining.
@@ -178,7 +178,7 @@ describe('rotateRefreshToken against real Postgres', () => {
 
   it('signs the new access token with the current database role', async () => {
     const userId = await makeUser();
-    const { rawToken } = await createRefreshToken(userId);
+    const { rawToken } = await createRefreshToken(userId, db);
     await db.update(users).set({ role: 'ADMIN' }).where(eq(users.id, userId));
 
     const result = await rotateRefreshToken(rawToken);

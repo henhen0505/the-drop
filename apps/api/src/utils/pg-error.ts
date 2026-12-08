@@ -55,3 +55,8 @@ export function isCheckViolation(err: unknown): boolean {
 export function isDeadlockDetected(err: unknown): boolean {
   return pgErrorCode(err) === '40P01';
 }
+
+/** 55P03: lock_timeout expired while waiting for a lock. Retryable. */
+export function isLockTimeout(err: unknown): boolean {
+  return pgErrorCode(err) === '55P03';
+}

@@ -11,7 +11,7 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   registerUser: vi.fn(),
   loginUser: vi.fn(),
   rotateRefreshToken: vi.fn(),
-  revokeRefreshToken: vi.fn(),
+  logoutSession: vi.fn(),
   revokeAllUserTokens: vi.fn(),
   loginOrRegisterWithGoogle: vi.fn(),
   requestPasswordReset: vi.fn(),
@@ -276,16 +276,43 @@ describe('POST /api/v1/auth/logout', () => {
     vi.clearAllMocks();
   });
 
-  it('returns 204 and clears cookie', async () => {
-    vi.mocked(authService.revokeRefreshToken).mockResolvedValue(undefined);
-
-    const res = await supertest(app)
+  function logout() {
+    return supertest(app)
       .post('/api/v1/auth/logout')
       .set('Authorization', 'Bearer mock-access-token')
       .set('Cookie', 'refreshToken=some-token')
       .set('X-CSRF-Token', 'csrf-val');
+  }
+
+  it.each(['revoked', 'reuse', 'unknown'] as const)(
+    'returns 204 and clears the cookie when the service says %s',
+    async (outcome) => {
+      vi.mocked(authService.logoutSession).mockResolvedValue(outcome);
+
+      const res = await logout();
+
+      expect(res.status).toBe(204);
+      const cookie = String(res.headers['set-cookie']);
+      expect(cookie).toContain('refreshToken=;');
+      expect(cookie).toContain('Max-Age=0');
+    },
+  );
+
+  it('returns 204 and sets no cookie for a token that belongs to another user', async () => {
+    vi.mocked(authService.logoutSession).mockResolvedValue('foreign');
+
+    const res = await logout();
 
     expect(res.status).toBe(204);
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('passes the raw cookie and the authenticated user id to the service', async () => {
+    vi.mocked(authService.logoutSession).mockResolvedValue('revoked');
+
+    await logout();
+
+    expect(authService.logoutSession).toHaveBeenCalledWith('some-token', 'user-1');
   });
 
   it('returns 401 without auth header', async () => {
@@ -295,6 +322,7 @@ describe('POST /api/v1/auth/logout', () => {
       .set('X-CSRF-Token', 'csrf-val');
 
     expect(res.status).toBe(401);
+    expect(authService.logoutSession).not.toHaveBeenCalled();
   });
 
   it('returns 401 without CSRF header', async () => {
@@ -304,15 +332,18 @@ describe('POST /api/v1/auth/logout', () => {
       .set('Cookie', 'refreshToken=some-token');
 
     expect(res.status).toBe(401);
+    expect(authService.logoutSession).not.toHaveBeenCalled();
   });
 
-  it('returns 401 without refresh cookie', async () => {
+  it('returns 401 Missing refresh token without the refresh cookie', async () => {
     const res = await supertest(app)
       .post('/api/v1/auth/logout')
       .set('Authorization', 'Bearer mock-access-token')
       .set('X-CSRF-Token', 'csrf-val');
 
     expect(res.status).toBe(401);
+    expect(res.body.error.message).toBe('Missing refresh token');
+    expect(authService.logoutSession).not.toHaveBeenCalled();
   });
 });
 
@@ -516,7 +547,7 @@ describe('same-origin guard on the auth routes', () => {
     expect(authService.registerUser).not.toHaveBeenCalled();
     expect(authService.loginUser).not.toHaveBeenCalled();
     expect(authService.rotateRefreshToken).not.toHaveBeenCalled();
-    expect(authService.revokeRefreshToken).not.toHaveBeenCalled();
+    expect(authService.logoutSession).not.toHaveBeenCalled();
     expect(authService.loginOrRegisterWithGoogle).not.toHaveBeenCalled();
   });
 
@@ -593,20 +624,28 @@ describe('refresh and logout session handling', () => {
     expect(res.body.error.details).toEqual({ reason: 'ROTATED_RECENTLY' });
   });
 
-  it('logout revokes the cookie token with reason LOGOUT', async () => {
-    vi.mocked(authService.revokeRefreshToken).mockResolvedValue(undefined);
+  it.each([
+    ['Session ended', 'Session ended'],
+    ['Invalid refresh token', 'Invalid refresh token'],
+    ['Refresh token expired', 'Refresh token expired'],
+  ])('refresh passes the 401 message "%s" through with no details', async (message) => {
+    vi.mocked(authService.rotateRefreshToken).mockRejectedValue(new UnauthorizedError(message));
 
     const res = await supertest(app)
-      .post('/api/v1/auth/logout')
-      .set('Authorization', 'Bearer mock-access-token')
-      .set('Cookie', 'refreshToken=some-token')
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', 'refreshToken=old-token')
       .set('X-CSRF-Token', '1');
 
-    expect(res.status).toBe(204);
-    expect(authService.revokeRefreshToken).toHaveBeenCalledWith(
-      expect.stringMatching(/^[0-9a-f]{64}$/),
-      'LOGOUT',
-    );
+    expect(res.status).toBe(401);
+    expect(res.body.error.message).toBe(message);
+    expect(res.body.error.details).toBeUndefined();
+  });
+
+  it('refresh returns 401 Missing refresh token without the cookie', async () => {
+    const res = await supertest(app).post('/api/v1/auth/refresh').set('X-CSRF-Token', '1');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.message).toBe('Missing refresh token');
   });
 });
 

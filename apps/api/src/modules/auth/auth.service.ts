@@ -6,11 +6,13 @@ import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { UserRole } from '@the-drop/types';
 import { config } from '../../config/index';
 import { db, type Database } from '../../db/client';
+import type { DbTx } from '../../dedup/types';
 import { users } from '../../db/schema/users';
 import { refreshTokens, passwordResetTokens, type RefreshRevokeReason } from '../../db/schema/auth';
 import { logger } from '../../utils/logger';
 import { isCheckViolation, isDeadlockDetected, isUniqueViolation } from '../../utils/pg-error';
 import { emailSchema } from './auth.validation';
+import { acquireUserSessionLock } from './session-lock';
 import {
   ConflictError,
   NotImplementedError,
@@ -88,11 +90,17 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
 }
 
 /** The pool-backed client, or the handle passed to a db.transaction callback. */
-type Executor = Database | Parameters<Parameters<Database['transaction']>[0]>[0];
+type Executor = Database | DbTx;
 
+/**
+ * `executor` has no default on purpose: every caller already holds the session lock S in a
+ * transaction, and a default of `db` would query on a second connection (see session-lock.ts, (d)).
+ * Only rotation passes `familyId`; anything else starts a new family through the column default.
+ */
 export async function createRefreshToken(
   userId: string,
-  executor: Executor = db,
+  executor: Executor,
+  familyId?: string,
 ): Promise<{ rawToken: string; expiresAt: Date }> {
   const rawToken = randomBytes(64).toString('hex');
   const expiresAt = new Date(Date.now() + config.jwt.refreshDays * 24 * 60 * 60 * 1000);
@@ -100,42 +108,81 @@ export async function createRefreshToken(
   await executor.insert(refreshTokens).values({
     userId,
     tokenHash: hashToken(rawToken),
+    familyId,
     expiresAt,
   });
 
   return { rawToken, expiresAt };
 }
 
-// Both helpers skip rows that are already revoked, so a later call can't overwrite the original
-// revoked_at / revoked_reason (the reuse grace reads them).
-export async function revokeRefreshToken(
-  tokenHash: string,
-  reason: RefreshRevokeReason,
-): Promise<void> {
-  await db
-    .update(refreshTokens)
-    .set({ revokedAt: new Date(), revokedReason: reason })
-    .where(and(eq(refreshTokens.tokenHash, tokenHash), isNull(refreshTokens.revokedAt)));
-}
-
+/**
+ * Skips rows that are already revoked, so a later call can't overwrite the original revoked_at /
+ * revoked_reason (the reuse grace reads them). Takes the session lock first. Given `db` it opens its
+ * own transaction; given a transaction, that transaction must already hold S or hold no lock yet.
+ * `executor` is required for the same reason as in createRefreshToken.
+ */
 export async function revokeAllUserTokens(
   userId: string,
   reason: RefreshRevokeReason,
-  executor: Executor = db,
+  executor: Executor,
 ): Promise<void> {
-  await executor
-    .update(refreshTokens)
-    .set({ revokedAt: new Date(), revokedReason: reason })
-    .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+  const revoke = async (tx: DbTx) => {
+    await acquireUserSessionLock(tx, userId);
+    await tx
+      .update(refreshTokens)
+      .set({ revokedAt: new Date(), revokedReason: reason })
+      .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+  };
+
+  if (executor === db) {
+    await db.transaction(revoke);
+  } else {
+    await revoke(executor as DbTx);
+  }
 }
 
-async function issueAuthResult(user: UserRow): Promise<AuthResult> {
-  const accessToken = signAccessToken({ sub: user.id, email: user.email, role: user.role });
-  const { rawToken } = await createRefreshToken(user.id);
+/** The credential this request just verified. Session issue is refused if it has changed since. */
+type CredentialGuard = { passwordHash: string } | { googleId: string };
 
+/**
+ * Issues a session under the user's session lock. bcrypt (or Google's token check) ran before this,
+ * outside any transaction. A password reset that committed in the meantime has changed the hash, so
+ * the re-read under S rejects this login instead of letting it keep a session through the reset.
+ */
+async function issueAuthResult(user: UserRow, guard: CredentialGuard): Promise<AuthResult> {
+  const issued = await db.transaction(async (tx) => {
+    await acquireUserSessionLock(tx, user.id);
+    const [fresh] = await tx.select().from(users).where(eq(users.id, user.id)).limit(1);
+    const unchanged =
+      fresh !== undefined &&
+      ('passwordHash' in guard
+        ? fresh.passwordHash === guard.passwordHash
+        : fresh.googleId === guard.googleId);
+    if (!fresh || !unchanged) {
+      return undefined;
+    }
+    const { rawToken } = await createRefreshToken(fresh.id, tx);
+    return { fresh, rawToken };
+  });
+
+  if (!issued) {
+    const google = 'googleId' in guard;
+    // The signature of a login racing a password reset, so warn rather than info.
+    logger.warn(
+      {
+        event: google ? 'google_sign_in' : 'login',
+        outcome: 'credential_changed',
+        userId: user.id,
+      },
+      'Credential changed before the session was issued',
+    );
+    throw new UnauthorizedError(google ? GOOGLE_FAILED_MESSAGE : 'Invalid email or password');
+  }
+
+  const { fresh, rawToken } = issued;
   return {
-    user: toAuthUser(user),
-    accessToken,
+    user: toAuthUser(fresh),
+    accessToken: signAccessToken({ sub: fresh.id, email: fresh.email, role: fresh.role }),
     refreshToken: rawToken,
   };
 }
@@ -172,7 +219,7 @@ export async function registerUser(data: RegisterInput): Promise<AuthResult> {
     throw new Error('Failed to create user');
   }
 
-  return issueAuthResult(user);
+  return issueAuthResult(user, { passwordHash });
 }
 
 export interface LoginInput {
@@ -201,7 +248,7 @@ export async function loginUser(data: LoginInput): Promise<AuthResult> {
     throw new UnauthorizedError('Invalid email or password');
   }
 
-  return issueAuthResult(user);
+  return issueAuthResult(user, { passwordHash: user.passwordHash });
 }
 
 type RotationOutcome =
@@ -209,20 +256,61 @@ type RotationOutcome =
   | { kind: 'invalid' }
   | { kind: 'expired' }
   | { kind: 'superseded' }
+  | { kind: 'ended'; userId: string }
   | { kind: 'reuse'; userId: string };
 
+export type ReplayOutcome = 'reuse' | 'ended' | 'withinGrace';
+
+// Only a ROTATED token can have been replaced by a live successor, so only it gets the grace window.
+// Every other reason marks the live head of its family, which has no descendants to protect.
+const REPLAY_KIND: Record<RefreshRevokeReason, 'graceable' | 'ended'> = {
+  ROTATED: 'graceable',
+  LOGOUT: 'ended',
+  PASSWORD_RESET: 'ended',
+  REUSE_DETECTED: 'ended',
+};
+
 /**
- * Rotation is one conditional UPDATE inside a transaction. Under READ COMMITTED the loser of two
- * concurrent rotations waits for the winner's commit, re-checks `revoked_at IS NULL` against the
- * new row version and matches nothing, so exactly one caller wins. The transaction returns an
- * outcome instead of throwing: an error thrown inside it would roll back any revoke-all done
- * there, so reuse is acted on after the commit.
+ * Classifies a replay of an already-revoked token. `withinGrace` means ROTATED, no older than the
+ * grace, with grace > 0; rotation then decides between superseded and ended by whether the family is
+ * still live. A legacy NULL reason (pre-0008) counts as reuse, as does a ROTATED token past the grace.
+ */
+export function classifyRevokedReplay(
+  row: { revokedAt: Date; revokedReason: RefreshRevokeReason | null },
+  now: Date,
+  graceMs: number,
+): ReplayOutcome {
+  if (row.revokedReason === null) return 'reuse';
+  if (REPLAY_KIND[row.revokedReason] === 'ended') return 'ended';
+  const withinGrace = graceMs > 0 && now.getTime() - row.revokedAt.getTime() <= graceMs;
+  return withinGrace ? 'withinGrace' : 'reuse';
+}
+
+/**
+ * Rotation takes the user's session lock before it touches the row, so it serializes with logout,
+ * revoke-all and session issue (session-lock.ts). Under S it is one conditional UPDATE: the loser of
+ * two concurrent rotations waits for the winner's commit, re-checks `revoked_at IS NULL` against the
+ * new row version and matches nothing, so exactly one caller wins. The successor inherits the
+ * family. The transaction returns an outcome instead of throwing: an error thrown inside it would
+ * roll back the revoke-all that reuse detection does there.
  */
 export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResult> {
   const tokenHash = hashToken(rawOldToken);
 
   const outcome = await db.transaction(async (tx): Promise<RotationOutcome> => {
-    // App clock, not SQL now(): expiresAt is app-clock too.
+    // A plain read, which may precede S: it only says whose lock to take.
+    const [presented] = await tx
+      .select({ userId: refreshTokens.userId })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (!presented) {
+      return { kind: 'invalid' };
+    }
+
+    await acquireUserSessionLock(tx, presented.userId);
+
+    // App clock, not SQL now(): expiresAt is app-clock too. Read after the lock wait.
     const now = new Date();
 
     const [won] = await tx
@@ -235,7 +323,7 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
           gt(refreshTokens.expiresAt, now),
         ),
       )
-      .returning({ userId: refreshTokens.userId });
+      .returning({ userId: refreshTokens.userId, familyId: refreshTokens.familyId });
 
     if (won) {
       // Re-read the user so the new access token carries the CURRENT database role.
@@ -243,7 +331,7 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
       if (!user) {
         return { kind: 'invalid' };
       }
-      const { rawToken } = await createRefreshToken(user.id, tx);
+      const { rawToken } = await createRefreshToken(user.id, tx, won.familyId);
       return { kind: 'rotated', user, rawToken };
     }
 
@@ -260,15 +348,35 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
       return { kind: 'expired' };
     }
 
-    const graceMs = config.jwt.refreshReuseGraceSeconds * 1000;
-    if (
-      graceMs > 0 &&
-      tokenRow.revokedReason === 'ROTATED' &&
-      now.getTime() - tokenRow.revokedAt.getTime() <= graceMs
-    ) {
-      return { kind: 'superseded' };
+    const replay = classifyRevokedReplay(
+      { revokedAt: tokenRow.revokedAt, revokedReason: tokenRow.revokedReason },
+      now,
+      config.jwt.refreshReuseGraceSeconds * 1000,
+    );
+    if (replay === 'reuse') {
+      // Compromise: kill every session of this user, inside this transaction (which already holds S),
+      // so a failed revoke surfaces as an error instead of a 401 that leaves the sessions alive.
+      // Logged first, so the alarm survives a revoke that rolls back.
+      logger.warn({ userId: tokenRow.userId }, 'Refresh token reuse detected');
+      await revokeAllUserTokens(tokenRow.userId, 'REUSE_DETECTED', tx);
+      return { kind: 'reuse', userId: tokenRow.userId };
     }
-    return { kind: 'reuse', userId: tokenRow.userId };
+    if (replay === 'ended') {
+      return { kind: 'ended', userId: tokenRow.userId };
+    }
+
+    const [live] = await tx
+      .select({ id: refreshTokens.id })
+      .from(refreshTokens)
+      .where(
+        and(
+          eq(refreshTokens.familyId, tokenRow.familyId),
+          isNull(refreshTokens.revokedAt),
+          gt(refreshTokens.expiresAt, now),
+        ),
+      )
+      .limit(1);
+    return live ? { kind: 'superseded' } : { kind: 'ended', userId: tokenRow.userId };
   });
 
   switch (outcome.kind) {
@@ -287,23 +395,85 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
     case 'superseded':
       logger.info({ event: 'refresh', outcome: 'superseded' }, 'Refresh token already rotated');
       throw new UnauthorizedError('Refresh token already rotated', { reason: 'ROTATED_RECENTLY' });
+    case 'ended':
+      logger.info(
+        { event: 'refresh', outcome: 'ended', userId: outcome.userId },
+        'Refresh refused: session ended',
+      );
+      throw new UnauthorizedError('Session ended');
     case 'reuse':
-      // Reuse of a revoked token outside the grace window: treat as compromise and kill every
-      // session for this user. Runs after the transaction has committed.
-      logger.warn({ userId: outcome.userId }, 'Refresh token reuse detected');
-      try {
-        await revokeAllUserTokens(outcome.userId, 'REUSE_DETECTED');
-      } catch (err) {
-        // The caller must still get a 401; a 500 here would hide that the token was refused.
-        logger.error(
-          { userId: outcome.userId, err },
-          'Failed to revoke sessions after reuse detection',
-        );
-      }
+      // The sessions were revoked in the transaction; the 401 is returned only once that committed.
       throw new UnauthorizedError('Invalid refresh token');
     case 'invalid':
       throw new UnauthorizedError('Invalid refresh token');
   }
+}
+
+export type LogoutOutcome = 'revoked' | 'reuse' | 'unknown' | 'foreign';
+
+/**
+ * Ends the whole session family of the presented refresh token. `foreign` (a token that belongs to
+ * another user than the authenticated caller) takes no lock and writes nothing. The same replay rule
+ * as rotation applies to an already-revoked token: reuse revokes every session of the user, inside
+ * this transaction. A ROTATED token inside the grace window, or any other reason, just ends the family.
+ */
+export async function logoutSession(rawToken: string, userId: string): Promise<LogoutOutcome> {
+  const tokenHash = hashToken(rawToken);
+
+  return db.transaction(async (tx): Promise<LogoutOutcome> => {
+    // A plain read, which may precede S.
+    const [presented] = await tx
+      .select({ userId: refreshTokens.userId, familyId: refreshTokens.familyId })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (!presented) {
+      return 'unknown';
+    }
+    if (presented.userId !== userId) {
+      logger.info(
+        { event: 'logout', outcome: 'foreign', userId, tokenUserId: presented.userId },
+        'Logout presented a refresh token of another user',
+      );
+      return 'foreign';
+    }
+
+    await acquireUserSessionLock(tx, userId);
+
+    const [row] = await tx
+      .select({ revokedAt: refreshTokens.revokedAt, revokedReason: refreshTokens.revokedReason })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (!row) {
+      return 'unknown';
+    }
+
+    if (
+      row.revokedAt &&
+      classifyRevokedReplay(
+        { revokedAt: row.revokedAt, revokedReason: row.revokedReason },
+        new Date(),
+        config.jwt.refreshReuseGraceSeconds * 1000,
+      ) === 'reuse'
+    ) {
+      logger.warn({ userId }, 'Refresh token reuse detected');
+      await revokeAllUserTokens(userId, 'REUSE_DETECTED', tx);
+      return 'reuse';
+    }
+
+    await tx
+      .update(refreshTokens)
+      .set({ revokedAt: new Date(), revokedReason: 'LOGOUT' })
+      .where(
+        and(
+          eq(refreshTokens.familyId, presented.familyId),
+          eq(refreshTokens.userId, userId),
+          isNull(refreshTokens.revokedAt),
+        ),
+      );
+    return 'revoked';
+  });
 }
 
 export interface GoogleAuthResult extends AuthResult {
@@ -419,7 +589,7 @@ export async function loginOrRegisterWithGoogle(idToken: string): Promise<Google
   // sub is the identity. A Google-side email change is ignored and users.email is not rewritten.
   const [byGoogleId] = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
   if (byGoogleId) {
-    return { ...(await issueAuthResult(byGoogleId)), isNewUser: false };
+    return { ...(await issueAuthResult(byGoogleId, { googleId })), isNewUser: false };
   }
 
   // Checked after the sub lookup on purpose: a returning user is identified by sub, not email.
@@ -470,7 +640,7 @@ export async function loginOrRegisterWithGoogle(idToken: string): Promise<Google
       // else (an email-only conflict) is a collision and never signs in.
       const [raced] = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
       if (raced) {
-        return { ...(await issueAuthResult(raced)), isNewUser: false };
+        return { ...(await issueAuthResult(raced, { googleId })), isNewUser: false };
       }
       logger.info(
         { event: 'google_sign_in', outcome: 'rejected_collision' },
@@ -497,7 +667,7 @@ export async function loginOrRegisterWithGoogle(idToken: string): Promise<Google
     { event: 'google_sign_in', outcome: 'created', userId: created.id },
     'Google account created',
   );
-  return { ...(await issueAuthResult(created)), isNewUser: true };
+  return { ...(await issueAuthResult(created, { googleId })), isNewUser: true };
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {
@@ -527,66 +697,83 @@ export async function requestPasswordReset(email: string): Promise<void> {
 }
 
 /**
- * The token is consumed by one conditional UPDATE, so under READ COMMITTED the loser of two
- * concurrent redeems waits for the winner's commit, re-checks `used_at IS NULL` against the new row
- * version and matches nothing. The consume, password write and session revoke commit together: a
- * failure after the consume rolls the consume back, so the token is not burned without a reset.
- * Every non-match (unknown, used, expired) throws the same error.
+ * Order: a plain read of the token (fail fast), bcrypt outside any transaction, then one transaction
+ * that takes the user's session lock first (session-lock.ts). The consume is one conditional UPDATE,
+ * so the loser of two concurrent redeems waits for the winner's commit, re-checks `used_at IS NULL`
+ * against the new row version and matches nothing. The consume, password write and session revoke
+ * commit together: a failure after the consume rolls the consume back, so the token is not burned
+ * without a reset. Every non-match (unknown, used, expired) throws the same error.
  */
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   const tokenHash = hashToken(token);
+  const invalid = () => new ValidationError('Invalid or expired reset token');
+
+  const [redeemable] = await db
+    .select({ userId: passwordResetTokens.userId })
+    .from(passwordResetTokens)
+    .where(
+      and(
+        eq(passwordResetTokens.tokenHash, tokenHash),
+        isNull(passwordResetTokens.usedAt),
+        gt(passwordResetTokens.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  if (!redeemable) {
+    throw invalid();
+  }
+  const { userId } = redeemable;
+
+  const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
 
   try {
-    await redeemResetToken(tokenHash, newPassword);
+    await db.transaction(async (tx) => {
+      await acquireUserSessionLock(tx, userId);
+
+      // App clock, not SQL now(): expiresAt is app-clock too.
+      const now = new Date();
+
+      const [consumed] = await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(passwordResetTokens.tokenHash, tokenHash),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, now),
+          ),
+        )
+        .returning({ userId: passwordResetTokens.userId });
+
+      if (!consumed) {
+        throw invalid();
+      }
+      // The plain read chose which lock to take; a different user here would mean S guards the wrong account.
+      if (consumed.userId !== userId) {
+        throw new Error('Reset token user changed between the read and the consume');
+      }
+
+      // Older links for the same user would otherwise stay redeemable for up to an hour.
+      await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
+
+      await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
+
+      await revokeAllUserTokens(userId, 'PASSWORD_RESET', tx);
+    });
   } catch (err) {
-    // Two different links for one user redeemed together can each wait on the other's sibling
-    // row; Postgres aborts one with 40P01. Both links end up used and one password is written, so
-    // the victim is told what any losing redeem is told. Logged, because a lock-order regression
-    // would look exactly like this, with a link that still works.
+    // Under S two redeems for one user serialize, so this can only be a lock-order regression:
+    // the transaction has rolled back, and "invalid or expired" isn't even accurate. It still maps
+    // to a 400 (never a 500, never a partial reset), but the log is the only trace of it.
     if (isDeadlockDetected(err)) {
-      logger.error({ event: 'password_reset', outcome: 'deadlock' }, 'Password reset deadlocked');
-      throw new ValidationError('Invalid or expired reset token');
+      logger.error(
+        { event: 'password_reset', outcome: 'deadlock', userId },
+        'Password reset deadlocked',
+      );
+      throw invalid();
     }
     throw err;
   }
-}
-
-async function redeemResetToken(tokenHash: string, newPassword: string): Promise<void> {
-  await db.transaction(async (tx) => {
-    // App clock, not SQL now(): expiresAt is app-clock too.
-    const now = new Date();
-
-    const [consumed] = await tx
-      .update(passwordResetTokens)
-      .set({ usedAt: now })
-      .where(
-        and(
-          eq(passwordResetTokens.tokenHash, tokenHash),
-          isNull(passwordResetTokens.usedAt),
-          gt(passwordResetTokens.expiresAt, now),
-        ),
-      )
-      .returning({ userId: passwordResetTokens.userId });
-
-    if (!consumed) {
-      throw new ValidationError('Invalid or expired reset token');
-    }
-
-    // Older links for the same user would otherwise stay redeemable for up to an hour.
-    await tx
-      .update(passwordResetTokens)
-      .set({ usedAt: now })
-      .where(
-        and(eq(passwordResetTokens.userId, consumed.userId), isNull(passwordResetTokens.usedAt)),
-      );
-
-    const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
-
-    await tx
-      .update(users)
-      .set({ passwordHash, updatedAt: now })
-      .where(eq(users.id, consumed.userId));
-
-    await revokeAllUserTokens(consumed.userId, 'PASSWORD_RESET', tx);
-  });
 }

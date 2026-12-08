@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { config } from '../../config/index';
 import { UnauthorizedError } from '../../utils/errors';
@@ -69,10 +68,16 @@ export const logout = asyncHandler(async (req, res) => {
   requireCsrfHeader(req);
   const rawToken = requireRefreshCookie(req);
 
-  const tokenHash = createSha256(rawToken);
-  await authService.revokeRefreshToken(tokenHash, 'LOGOUT');
+  if (!req.user) {
+    throw new UnauthorizedError();
+  }
 
-  res.clearCookie(REFRESH_COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: 0 });
+  const outcome = await authService.logoutSession(rawToken, req.user.id);
+
+  // A cookie that belongs to someone else isn't this browser's to clear.
+  if (outcome !== 'foreign') {
+    res.clearCookie(REFRESH_COOKIE_NAME, { ...COOKIE_OPTIONS, maxAge: 0 });
+  }
   res.status(204).send();
 });
 
@@ -101,9 +106,3 @@ export const resetPassword = asyncHandler(async (req, res) => {
     data: { message: 'Password reset successfully.' },
   });
 });
-
-// Only the controller needs the raw refresh cookie's hash, to revoke it on
-// logout -- auth.service.ts keeps token hashing internal otherwise.
-function createSha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}

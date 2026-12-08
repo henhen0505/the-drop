@@ -24,6 +24,8 @@ export const refreshTokens = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull().unique(), // SHA-256 of the refresh token
+    // One login starts a family; each rotation's successor inherits it, so logout can end the whole chain.
+    familyId: uuid('family_id').notNull().defaultRandom(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     // NULL for rows revoked before this column existed; they get no reuse grace.
@@ -33,6 +35,7 @@ export const refreshTokens = pgTable(
   (table) => [
     index('idx_refresh_tokens_user').on(table.userId),
     index('idx_refresh_tokens_expires').on(table.expiresAt),
+    index('idx_refresh_tokens_family').on(table.familyId),
     check(
       'refresh_tokens_revoked_reason_check',
       sql`${table.revokedReason} IS NULL OR ${table.revokedReason} IN ('ROTATED','LOGOUT','REUSE_DETECTED','PASSWORD_RESET')`,

@@ -26,7 +26,6 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   registerUser: vi.fn(),
   loginUser: vi.fn(),
   rotateRefreshToken: vi.fn(),
-  revokeRefreshToken: vi.fn(),
   revokeAllUserTokens: vi.fn(),
   loginOrRegisterWithGoogle: vi.fn(),
   requestPasswordReset: vi.fn(),
