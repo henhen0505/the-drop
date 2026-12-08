@@ -120,6 +120,13 @@
       "when": 1796706885015,
       "tag": "0016_logout_session_family",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796744783412,
+      "tag": "0017_users_email_normalized",
+      "breakpoints": true
     }
   ]
 }

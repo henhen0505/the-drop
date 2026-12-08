@@ -390,6 +390,24 @@ describe('loginOrRegisterWithGoogle', () => {
     );
   });
 
+  it('stores a mixed-case verified Google email in lower case', async () => {
+    googleMock.verifyIdToken.mockResolvedValue({
+      getPayload: () => claims({ email: 'Ada@Example.COM', name: undefined }),
+    });
+    const { ops } = run(newUserQueue(row({ googleId: SUB })));
+
+    await loginOrRegisterWithGoogle(TOKEN);
+
+    const values = stepArg(insertsInto(ops, users)[0]!, 'values') as {
+      email: string;
+      displayName: string;
+    };
+    expect(values.email).toBe('ada@example.com');
+    expect(values.displayName).toBe('ada@example.com');
+    // The collision lookup uses the same normalized address.
+    expect(whereOf(ops[1], dialect as never).params).toEqual(['ada@example.com']);
+  });
+
   it('turns control characters (NUL included) in the Google name into single spaces', async () => {
     googleMock.verifyIdToken.mockResolvedValue({
       getPayload: () => claims({ name: 'Ada\u0000\u000aLovelace\u001f' }),
@@ -512,6 +530,24 @@ describe('loginOrRegisterWithGoogle', () => {
     expect(insertsInto(ops, users)).toHaveLength(0);
     expect(loggedValues()).not.toContain('rgen');
   });
+
+  it.each(['\u212Aate@example.com', '\u00A0ada@example.com'])(
+    'does not fold %j into an ASCII address: 401, no email lookup, no insert',
+    async (email) => {
+      googleMock.verifyIdToken.mockResolvedValue({ getPayload: () => claims({ email }) });
+      const { ops } = run([[]]);
+
+      const err = await loginOrRegisterWithGoogle(TOKEN).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).message).toBe(
+        "This Google account's email address can't be used here",
+      );
+      // Only the sub lookup ran.
+      expect(ops.filter((op) => op.root === 'select')).toHaveLength(1);
+      expect(insertsInto(ops, users)).toHaveLength(0);
+    },
+  );
 
   it('maps a check violation (23514) on insert to a 401 plus an error log, never a 500', async () => {
     const check = Object.assign(new Error('check failed'), { code: '23514' });

@@ -1,7 +1,15 @@
 import { z } from 'zod';
 
-// Shared by register, login, forgot-password and the Google email claim (service layer).
-export const emailSchema = z.string().email();
+// Shared by register, login, forgot-password and the Google email claim (service layer). Every stored
+// email is plain ASCII, trimmed and lower-case (users_email_normalized). The ASCII check runs first:
+// trim() and toLowerCase() would otherwise fold U+212A (Kelvin) and Unicode spaces into a different,
+// valid-looking address.
+export const emailSchema = z
+  .string()
+  .regex(/^[^\u0080-\uFFFF]*$/, 'Email must use plain ASCII characters')
+  .trim()
+  .toLowerCase()
+  .email();
 
 export const registerSchema = {
   body: z.object({

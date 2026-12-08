@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  emailSchema,
   registerSchema,
   loginSchema,
   googleSchema,
@@ -165,5 +166,43 @@ describe('resetPasswordSchema', () => {
       newPassword: 'short',
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('email normalization', () => {
+  it('trims and lower-cases the email in register, login and forgot-password', () => {
+    const raw = ' Ada@Example.COM\t';
+    const register = registerSchema.body.parse({
+      email: raw,
+      password: 'password123',
+      displayName: 'Ada',
+    });
+    const login = loginSchema.body.parse({ email: raw, password: 'anything' });
+    const forgot = forgotPasswordSchema.body.parse({ email: raw });
+
+    expect(register.email).toBe('ada@example.com');
+    expect(login.email).toBe('ada@example.com');
+    expect(forgot.email).toBe('ada@example.com');
+  });
+
+  it('rejects a Kelvin sign instead of folding it into an ASCII address', () => {
+    // U+212A lower-cases to "k", so the check has to run on the raw input.
+    expect(emailSchema.safeParse('\u212Aate@example.com').success).toBe(false);
+  });
+
+  it('still trims and lower-cases plain ASCII input', () => {
+    expect(emailSchema.parse(' Ada@Example.COM\t')).toBe('ada@example.com');
+  });
+
+  it.each([
+    'jürgen@example.com',
+    'İsmail@example.com',
+    'ada @example.com',
+    '   ',
+    '\u00A0ada@example.com',
+    'ada@example.com\u3000',
+    '\uFEFFada@example.com',
+  ])('rejects %j', (email) => {
+    expect(emailSchema.safeParse(email).success).toBe(false);
   });
 });

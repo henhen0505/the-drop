@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -8,7 +9,7 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { isNotNull } from 'drizzle-orm';
+import { isNotNull, sql } from 'drizzle-orm';
 import { userRoleEnum } from './enums';
 
 export const users = pgTable(
@@ -38,6 +39,12 @@ export const users = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    // COLLATE "C" pins lower() and the character class to ASCII, so the constraint doesn't depend on the
+    // database locale. Printable ASCII only: no padding, no inner space, nothing outside the email regex.
+    check(
+      'users_email_normalized',
+      sql`${table.email} = lower(${table.email} COLLATE "C") AND ${table.email} COLLATE "C" ~ '^[!-~]+$'`,
+    ),
     index('idx_users_email').on(table.email),
     index('idx_users_google_id').on(table.googleId).where(isNotNull(table.googleId)),
     index('idx_users_role').on(table.role),
