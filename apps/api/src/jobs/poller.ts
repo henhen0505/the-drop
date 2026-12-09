@@ -4,6 +4,7 @@ import { handleEventSyncTicketmaster } from './handlers/event-sync-ticketmaster'
 import { handleArtistRefresh } from './handlers/artist-refresh';
 import { handleStaleDetection } from './handlers/stale-detection';
 import { handleNotificationDispatch } from './handlers/notification-dispatch';
+import { handleLoginThrottlePrune } from './handlers/login-throttle-prune';
 
 export interface JobMessage {
   jobType: string;
@@ -13,11 +14,12 @@ export interface JobMessage {
 export type JobHandler = (message: JobMessage) => Promise<void>;
 
 // jobType strings must match infra/cdk/lib/constructs/jobs.ts's ScheduledJob entries exactly.
-const handlers: Record<string, JobHandler> = {
+export const handlers: Record<string, JobHandler> = {
   'event-sync-ticketmaster': handleEventSyncTicketmaster,
   'artist-refresh': handleArtistRefresh,
   'stale-detection': handleStaleDetection,
   'notification-dispatch': handleNotificationDispatch,
+  'login-throttle-prune': handleLoginThrottlePrune,
 };
 
 /**
