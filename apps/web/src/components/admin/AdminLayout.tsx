@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { LoadingSpinner } from '../ui/LoadingSpinner';
 import { AdminSidebar } from './AdminSidebar';
 import styles from './AdminLayout.module.css';
 
@@ -7,7 +8,8 @@ import styles from './AdminLayout.module.css';
  * rendered by `<Route element={<AdminRoute><AdminLayout /></AdminRoute>}>`,
  * child routes render into `<Outlet />`. Below 900px the sidebar is
  * collapsed behind a toggle, mirroring FilterSidebar's mobile-collapse
- * pattern. */
+ * pattern. The admin pages are lazy, so the sidebar stays up while a
+ * page's chunk loads. */
 export function AdminLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
@@ -22,7 +24,9 @@ export function AdminLayout() {
       </button>
       <AdminSidebar isOpen={isSidebarOpen} />
       <main className={styles.content}>
-        <Outlet />
+        <Suspense fallback={<LoadingSpinner />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

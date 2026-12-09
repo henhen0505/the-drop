@@ -1,27 +1,12 @@
+import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { PageLayout } from './components/layout/PageLayout';
 import { AdminRoute, ProtectedRoute } from './hooks/useAuth';
-import AdminArtistForm from './pages/admin/AdminArtistForm';
-import AdminArtists from './pages/admin/AdminArtists';
-import AdminDedupReview from './pages/admin/AdminDedupReview';
-import AdminEventForm from './pages/admin/AdminEventForm';
-import AdminEventReports from './pages/admin/AdminEventReports';
-import AdminEvents from './pages/admin/AdminEvents';
-import AdminPromoterApplications from './pages/admin/AdminPromoterApplications';
-import AdminReports from './pages/admin/AdminReports';
-import AdminSubmissions from './pages/admin/AdminSubmissions';
-import AdminSyncStatus from './pages/admin/AdminSyncStatus';
-import AdminUserDetail from './pages/admin/AdminUserDetail';
-import AdminUsers from './pages/admin/AdminUsers';
-import AdminVenueForm from './pages/admin/AdminVenueForm';
-import AdminVenues from './pages/admin/AdminVenues';
 import ArtistProfile from './pages/ArtistProfile';
 import EventDetail from './pages/EventDetail';
 import EventDiscovery from './pages/EventDiscovery';
 import ForgotPassword from './pages/ForgotPassword';
-import GuidePage from './pages/GuidePage';
-import Guides from './pages/Guides';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import MyRaves from './pages/MyRaves';
@@ -37,6 +22,24 @@ import SignInCode from './pages/SignInCode';
 import SubmitEvent from './pages/SubmitEvent';
 import VenueProfile from './pages/VenueProfile';
 import Welcome from './pages/Welcome';
+
+// Split out of the main bundle: the guide text, and pages only admins open.
+const GuidePage = lazy(() => import('./pages/GuidePage'));
+const Guides = lazy(() => import('./pages/Guides'));
+const AdminArtistForm = lazy(() => import('./pages/admin/AdminArtistForm'));
+const AdminArtists = lazy(() => import('./pages/admin/AdminArtists'));
+const AdminDedupReview = lazy(() => import('./pages/admin/AdminDedupReview'));
+const AdminEventForm = lazy(() => import('./pages/admin/AdminEventForm'));
+const AdminEventReports = lazy(() => import('./pages/admin/AdminEventReports'));
+const AdminEvents = lazy(() => import('./pages/admin/AdminEvents'));
+const AdminPromoterApplications = lazy(() => import('./pages/admin/AdminPromoterApplications'));
+const AdminReports = lazy(() => import('./pages/admin/AdminReports'));
+const AdminSubmissions = lazy(() => import('./pages/admin/AdminSubmissions'));
+const AdminSyncStatus = lazy(() => import('./pages/admin/AdminSyncStatus'));
+const AdminUserDetail = lazy(() => import('./pages/admin/AdminUserDetail'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminVenueForm = lazy(() => import('./pages/admin/AdminVenueForm'));
+const AdminVenues = lazy(() => import('./pages/admin/AdminVenues'));
 
 function App() {
   return (

@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { AuthProvider } from './store/auth';
+import { reloadOnStaleChunk } from './utils/stale-chunk-reload';
 import './styles/globals.css';
+
+reloadOnStaleChunk();
 
 const rootElement = document.getElementById('root');
 

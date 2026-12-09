@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import type { EventDetail } from '@the-drop/types';
-import { GUIDES, getGuide } from '../../content/guides';
+import { GUIDE_TITLES } from '../../content/guides/titles';
 import { buildKnowBeforeYouGo } from '../../utils/know-before-you-go';
 import styles from './KnowBeforeYouGo.module.css';
 
@@ -15,9 +15,15 @@ export function KnowBeforeYouGo({ event }: KnowBeforeYouGoProps) {
 
   if (hidden) return null;
 
-  // Only link guides that exist; with an empty registry the whole region is omitted.
-  const guides = guideSlugs.flatMap((slug) => getGuide(slug) ?? []);
-  const hasGuides = GUIDES.length > 0;
+  // Only link guides that exist; with no guides at all the whole region is omitted.
+  const guides = guideSlugs.flatMap((slug) => {
+    // Not Object.hasOwn: this is the event page, and Safari added it only in 15.4.
+    const title = Object.prototype.hasOwnProperty.call(GUIDE_TITLES, slug)
+      ? GUIDE_TITLES[slug]
+      : undefined;
+    return title === undefined ? [] : [{ slug, title }];
+  });
+  const hasGuides = Object.keys(GUIDE_TITLES).length > 0;
 
   return (
     <section aria-labelledby={headingId} className={styles.card}>

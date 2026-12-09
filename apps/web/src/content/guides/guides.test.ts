@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GUIDES, findStaleSafetyGuides, getGuide, guidesByCategory, validateGuides } from './index';
+import { GUIDE_TITLES } from './titles';
 import type { Guide } from './types';
 
 const NOW = new Date('2026-12-07T12:00:00Z');
@@ -43,6 +44,10 @@ describe('real guide registry', () => {
   it('exposes lookups consistent with the registry', () => {
     expect(getGuide('does-not-exist')).toBeUndefined();
     expect(guidesByCategory().flatMap((group) => group.guides)).toHaveLength(GUIDES.length);
+  });
+
+  it('has a title index for the event card that matches the registry, in order', () => {
+    expect(Object.entries(GUIDE_TITLES)).toEqual(GUIDES.map((guide) => [guide.slug, guide.title]));
   });
 });
 

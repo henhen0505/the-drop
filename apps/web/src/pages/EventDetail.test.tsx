@@ -4,33 +4,18 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import type { EventDetail as EventDetailData } from '@the-drop/types';
-import type { Guide } from '../content/guides/types';
 import { apiClient, sessionClient } from '../services/api';
 import { endLocalSession } from '../services/token-store';
 import { AuthProvider } from '../store/auth';
 import EventDetail from './EventDetail';
 
-const registry = vi.hoisted(() => ({ guides: [] as Guide[] }));
+const registry = vi.hoisted(() => ({ titles: {} as Record<string, string> }));
 
-vi.mock('../content/guides', () => ({
-  get GUIDES() {
-    return registry.guides;
+vi.mock('../content/guides/titles', () => ({
+  get GUIDE_TITLES() {
+    return registry.titles;
   },
-  getGuide: (slug: string) => registry.guides.find((guide) => guide.slug === slug),
 }));
-
-function guide(slug: string, title: string): Guide {
-  return {
-    slug,
-    title,
-    summary: 'Summary',
-    category: 'before',
-    sensitivity: 'general',
-    lastReviewed: '2026-11-01',
-    sections: [{ heading: 'Heading', blocks: [{ kind: 'paragraph', text: 'Text' }] }],
-    sources: [],
-  };
-}
 
 // 2027-01-02T04:00Z is Fri Jan 1, 8:00 PM in Los Angeles (a different calendar
 // day than UTC), and doors are venue-local.
@@ -70,7 +55,7 @@ describe('EventDetail', () => {
   let refreshMock: MockAdapter;
 
   beforeEach(() => {
-    registry.guides = [];
+    registry.titles = {};
     endLocalSession();
     refreshMock = new MockAdapter(sessionClient);
     refreshMock.onPost('/auth/refresh').reply(401, {
@@ -206,7 +191,7 @@ describe('EventDetail', () => {
 
   describe('with guides in the registry', () => {
     it('links only guides that exist, plus the index', async () => {
-      registry.guides = [guide('entry-and-security', 'How bag policies work')];
+      registry.titles = { 'entry-and-security': 'How bag policies work' };
       await renderEvent();
       const region = within(card()).getByRole('heading', {
         level: 3,
@@ -225,7 +210,7 @@ describe('EventDetail', () => {
     });
 
     it('lists a guide once even when several rows point at it', async () => {
-      registry.guides = [guide('entry-and-security', 'How bag policies work')];
+      registry.titles = { 'entry-and-security': 'How bag policies work' };
       await renderEvent({ reentryPolicy: 'No re-entry', prohibitedItems: 'Glass' });
       expect(within(card()).getAllByRole('link', { name: 'How bag policies work' })).toHaveLength(
         1,
@@ -233,12 +218,12 @@ describe('EventDetail', () => {
     });
 
     it('links every field guide for an event with nothing listed', async () => {
-      registry.guides = [
-        guide('age-and-id', 'Age and ID'),
-        guide('your-first-rave', 'Your first rave'),
-        guide('entry-and-security', 'Entry and security'),
-        guide('what-to-wear-and-bring', 'What to wear'),
-      ];
+      registry.titles = {
+        'age-and-id': 'Age and ID',
+        'your-first-rave': 'Your first rave',
+        'entry-and-security': 'Entry and security',
+        'what-to-wear-and-bring': 'What to wear',
+      };
       await renderEvent({
         ageRestriction: null,
         doorTime: null,
@@ -262,7 +247,7 @@ describe('EventDetail', () => {
     });
 
     it('still links the index when no field guide exists', async () => {
-      registry.guides = [guide('rave-glossary', 'Glossary')];
+      registry.titles = { 'rave-glossary': 'Glossary' };
       await renderEvent();
       expect(
         within(card())
