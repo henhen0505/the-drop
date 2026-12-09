@@ -32,6 +32,16 @@ vi.mock('google-auth-library', () => ({
 vi.mock('../../../../src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+// The throttle store is its own module (login-throttle-store.ts) and these tests are about the
+// service's own statements, so allowStore() lets every claim through (it runs before each test,
+// because resetAllMocks clears it). Each mock also asserts it is never called inside a transaction
+// callback (rule T2). The throttle cases are in login-throttle-flow.test.ts.
+vi.mock('../../../../src/modules/auth/login-throttle-store', () => ({
+  claimBucket: vi.fn(),
+  readRejection: vi.fn(),
+  refundAccount: vi.fn(),
+  spendDeviceTrustGrant: vi.fn(),
+}));
 
 import { config } from '../../../../src/config/index';
 import { db } from '../../../../src/db/client';
@@ -42,6 +52,7 @@ import {
   type RefreshRevokeReason,
 } from '../../../../src/db/schema/auth';
 import { logger } from '../../../../src/utils/logger';
+import * as throttleStore from '../../../../src/modules/auth/login-throttle-store';
 import {
   classifyRevokedReplay,
   createRefreshToken,
@@ -66,41 +77,38 @@ import {
 } from '../../../../src/utils/errors';
 import {
   createFakeTx,
+  inTransaction,
   insertsInto,
   installFakeDb,
+  installFakeDbTrappingPool as trapPool,
   stepArg,
   updatesOf,
   whereOf,
 } from '../../../helpers/fake-db';
 import type { OpResolver, RecordedOp } from '../../../helpers/fake-db';
 
+function allowStore(): void {
+  const outside = <T>(value: T): T => {
+    if (inTransaction()) throw new Error('throttle store called inside a transaction callback');
+    return value;
+  };
+  vi.mocked(throttleStore.claimBucket).mockImplementation(async () => outside(1));
+  vi.mocked(throttleStore.readRejection).mockImplementation(async () =>
+    outside({ locked: false, retryAfterSeconds: 1 }),
+  );
+  vi.mocked(throttleStore.refundAccount).mockImplementation(async () => outside(true));
+  vi.mocked(throttleStore.spendDeviceTrustGrant).mockImplementation(async () => outside(true));
+}
+
+beforeEach(allowStore);
+
 const dialect = new PgDialect();
 const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
 const FAMILY_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 
-/**
- * installFakeDb sends db.* and tx.* to one recorder, so a query that wrongly goes through `db` while
- * the session lock is held would look like a tx query. This makes db.select/insert/update/execute
- * throw for as long as a transaction callback is running (invariant (d): that is the pool-hang bug).
- * Queries before or after the transaction still reach the fake.
- */
+// The trap lives in helpers/fake-db.ts, shared with login-throttle-flow.test.ts.
 function installFakeDbTrappingPool(results: unknown[] = [], resolver?: OpResolver) {
-  const fake = installFakeDb(db as never, results, resolver);
-  const methods = ['select', 'insert', 'update', 'execute'] as const;
-  const transaction = vi.mocked(db.transaction);
-  const runTransaction = transaction.getMockImplementation() as (cb: unknown) => unknown;
-  transaction.mockImplementation(((cb: unknown) => {
-    const outside = methods.map((m) => vi.mocked(db[m]).getMockImplementation());
-    methods.forEach((m) =>
-      vi.mocked(db[m]).mockImplementation((() => {
-        throw new Error(`db.${m} called inside a transaction that holds the session lock`);
-      }) as never),
-    );
-    const restore = () =>
-      methods.forEach((m, i) => vi.mocked(db[m]).mockImplementation(outside[i] as never));
-    return Promise.resolve(runTransaction(cb)).finally(restore);
-  }) as never);
-  return fake;
+  return trapPool(db as never, results, resolver);
 }
 
 describe('signAccessToken / verifyAccessToken', () => {

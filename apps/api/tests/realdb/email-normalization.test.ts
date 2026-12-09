@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
@@ -33,6 +33,10 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  // loginUser and rotateRefreshToken write throttle and grant rows, which have no foreign key to
+  // users, so deleting the test users doesn't remove them. Realdb files run one at a time.
+  await db.execute(sql`DELETE FROM login_throttle`);
+  await db.execute(sql`DELETE FROM device_trust_grants`);
   await pool.end();
 });
 

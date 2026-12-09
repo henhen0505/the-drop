@@ -122,8 +122,12 @@ const SECRET_TOKEN_HASH = 'SECRET_TOKEN_HASH_abc123';
 const SECRET_PW_COMMA = 'SECRET_PW_COMMA';
 const SECRET_PW_STRICT = 'SECRET_PW_STRICT';
 const SECRET_RESET_TOKEN = 'SECRET_RESET_TOKEN';
+const SECRET_DEVICE_IN = 'SECRET_DEVICE_COOKIE_IN';
+const SECRET_DEVICE_OUT = 'SECRET_DEVICE_COOKIE_OUT';
 const SECRET_ID_TOKEN = 'SECRET_ID_TOKEN';
 const SECRETS = [
+  SECRET_DEVICE_IN,
+  SECRET_DEVICE_OUT,
   SECRET_PW_COMMA,
   SECRET_PW_STRICT,
   SECRET_RESET_TOKEN,
@@ -185,6 +189,7 @@ describe('log redaction', () => {
       user,
       accessToken: 'at-new',
       refreshToken: SECRET_NEW_REFRESH,
+      device: { set: null, expire: [] },
     } as never);
 
     const res = await supertest(app)
@@ -207,6 +212,7 @@ describe('log redaction', () => {
       user,
       accessToken: 'at-1',
       refreshToken: SECRET_NEW_REFRESH,
+      device: { set: null, expire: [] },
     } as never);
 
     const res = await supertest(app)
@@ -214,6 +220,26 @@ describe('log redaction', () => {
       .send({ email: 'test@test.com', password: SECRET_PASSWORD });
 
     expect(res.status).toBe(200);
+    expectNoSecrets();
+  });
+
+  it('H6: keeps device cookie values, in and out, out of the log', async () => {
+    vi.mocked(authService.loginUser).mockResolvedValue({
+      user,
+      accessToken: 'at-1',
+      refreshToken: SECRET_NEW_REFRESH,
+      device: { set: { name: 'dt_0123456789abcdef', value: SECRET_DEVICE_OUT }, expire: [] },
+    } as never);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .set('Cookie', `dt_fedcba9876543210=${SECRET_DEVICE_IN}`)
+      .send({ email: 'test@test.com', password: SECRET_PASSWORD });
+
+    // The cookie really is set, so a leak would have been possible.
+    expect(String(res.headers['set-cookie'])).toContain(SECRET_DEVICE_OUT);
+    expect(res.status).toBe(200);
+    requestLine();
     expectNoSecrets();
   });
 

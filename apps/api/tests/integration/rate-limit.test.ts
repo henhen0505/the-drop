@@ -98,7 +98,7 @@ import { createRateLimiters } from '../../src/middleware/rate-limit';
 import { createAuthRouter } from '../../src/modules/auth/auth.router';
 import * as authService from '../../src/modules/auth/auth.service';
 import * as genreService from '../../src/modules/genres/genre.service';
-import { UnauthorizedError } from '../../src/utils/errors';
+import { LoginThrottledError, UnauthorizedError } from '../../src/utils/errors';
 
 type App = ReturnType<typeof createApp>;
 
@@ -127,6 +127,7 @@ const authResult = {
   user: { id: 'u1', email: 'test@test.com', displayName: 'Test', role: 'USER', avatarUrl: null },
   accessToken: 'at',
   refreshToken: 'rt',
+  device: { set: null, expire: [] },
 } as const;
 
 describe('global rate limits', () => {
@@ -555,7 +556,7 @@ describe('cross-site requests spend no budget', () => {
     it('forgot and reset reject cross-site requests and accept same-origin ones', async () => {
       const app = build();
       vi.mocked(authService.requestPasswordReset).mockResolvedValue(undefined);
-      vi.mocked(authService.resetPassword).mockResolvedValue(undefined);
+      vi.mocked(authService.resetPassword).mockResolvedValue({ device: { set: null, expire: [] } });
       const forgot = '/api/v1/auth/forgot-password';
       const reset = '/api/v1/auth/reset-password';
 
@@ -607,5 +608,39 @@ describe('rejectCrossSiteFetch in the full app', () => {
     expect(none.status).toBe(200);
     expect((await hit(app)).status).toBe(200);
     expect((await supertest(app).get('/api/v1/health')).status).toBe(200);
+  });
+});
+
+describe('H2: the per-account throttle 429 does not spend the per-IP credential budget', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const as = bearer('user-h2'); // the anonymous 20/min limiter would cut a run this long first
+
+  it('11 throttle 429s, then a 401, is still allowed; 401s still count', async () => {
+    const app = createApp();
+    const throttled = new LoginThrottledError(
+      'Too many sign-in attempts. Try again in 30 seconds.',
+      30,
+    );
+    vi.mocked(authService.loginUser).mockRejectedValue(throttled);
+
+    for (let i = 0; i < 11; i++) {
+      const res = await post(app, '/api/v1/auth/login', loginBody, as);
+      // The throttle's own 429, not the IP limiter's: it carries the details and Retry-After.
+      expect(res.status).toBe(429);
+      expect(res.body.error.details).toEqual({ retryAfterSeconds: 30, scope: 'account' });
+      expect(res.headers['retry-after']).toBe('30');
+    }
+
+    vi.mocked(authService.loginUser).mockRejectedValue(new UnauthorizedError('bad credentials'));
+    for (let i = 0; i < 10; i++) {
+      expect((await post(app, '/api/v1/auth/login', loginBody, as)).status).toBe(401);
+    }
+    const cut = await post(app, '/api/v1/auth/login', loginBody, as);
+    expect(cut.status).toBe(429);
+    // The IP limiter's own 429: no throttle details (it sets its own Retry-After).
+    expect(cut.body.error.details).toBeUndefined();
   });
 });

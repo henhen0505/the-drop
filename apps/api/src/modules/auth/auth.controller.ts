@@ -3,16 +3,41 @@ import { config } from '../../config/index';
 import { runDetached } from '../../utils/detached';
 import { UnauthorizedError } from '../../utils/errors';
 import * as authService from './auth.service';
+import { presentedDeviceCookies, type DeviceCookieChange } from './device-cookie';
+import { DEVICE_COOKIE_MAX_AGE_S } from './login-throttle';
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
 
+// One rule for every cookie this controller sets, so the refresh cookie and the device cookie can't
+// disagree about Secure. False outside production, for localhost.
+const COOKIE_SECURE = config.env === 'production';
+
 const COOKIE_OPTIONS = {
   httpOnly: true,
-  secure: config.env === 'production', // false in dev for localhost
+  secure: COOKIE_SECURE,
   sameSite: 'strict' as const,
   path: '/api/v1/auth',
   maxAge: config.jwt.refreshDays * 24 * 60 * 60 * 1000, // 7 days in ms
 };
+
+// Same path as the refresh cookie, so /refresh sees it and can re-sign it. Express takes maxAge in ms.
+const DEVICE_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: COOKIE_SECURE,
+  sameSite: 'strict' as const,
+  path: '/api/v1/auth',
+  maxAge: DEVICE_COOKIE_MAX_AGE_S * 1000,
+};
+
+/** Applies the service's device-cookie decision: expire the listed names, then set the new one. */
+function applyDeviceCookies(res: Response, change: DeviceCookieChange): void {
+  for (const name of change.expire) {
+    res.clearCookie(name, { ...DEVICE_COOKIE_OPTIONS, maxAge: 0 });
+  }
+  if (change.set) {
+    res.cookie(change.set.name, change.set.value, DEVICE_COOKIE_OPTIONS);
+  }
+}
 
 type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>;
 
@@ -39,16 +64,18 @@ function requireRefreshCookie(req: Request): string {
 }
 
 export const register = asyncHandler(async (req, res) => {
-  const result = await authService.registerUser(req.body);
+  const result = await authService.registerUser(req.body, presentedDeviceCookies(req.cookies));
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
+  applyDeviceCookies(res, result.device);
   res.status(201).json({
     data: { user: result.user, accessToken: result.accessToken },
   });
 });
 
 export const login = asyncHandler(async (req, res) => {
-  const result = await authService.loginUser(req.body);
+  const result = await authService.loginUser(req.body, presentedDeviceCookies(req.cookies));
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
+  applyDeviceCookies(res, result.device);
   res.status(200).json({
     data: { user: result.user, accessToken: result.accessToken },
   });
@@ -58,8 +85,12 @@ export const refresh = asyncHandler(async (req, res) => {
   requireCsrfHeader(req);
   const rawToken = requireRefreshCookie(req);
 
-  const result = await authService.rotateRefreshToken(rawToken);
+  const result = await authService.rotateRefreshToken(
+    rawToken,
+    presentedDeviceCookies(req.cookies),
+  );
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, COOKIE_OPTIONS);
+  applyDeviceCookies(res, result.device);
   res.status(200).json({
     data: { accessToken: result.accessToken },
   });
@@ -105,7 +136,12 @@ export const forgotPassword = asyncHandler(async (req, res) => {
 });
 
 export const resetPassword = asyncHandler(async (req, res) => {
-  await authService.resetPassword(req.body.token, req.body.newPassword);
+  const { device } = await authService.resetPassword(
+    req.body.token,
+    req.body.newPassword,
+    presentedDeviceCookies(req.cookies),
+  );
+  applyDeviceCookies(res, device);
   res.status(200).json({
     data: { message: 'Password reset successfully.' },
   });

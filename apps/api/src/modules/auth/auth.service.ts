@@ -10,11 +10,33 @@ import type { DbTx } from '../../dedup/types';
 import { users } from '../../db/schema/users';
 import { refreshTokens, passwordResetTokens, type RefreshRevokeReason } from '../../db/schema/auth';
 import { logger } from '../../utils/logger';
-import { isCheckViolation, isDeadlockDetected, isUniqueViolation } from '../../utils/pg-error';
+import {
+  isCheckViolation,
+  isDeadlockDetected,
+  isUniqueViolation,
+  pgErrorCode,
+} from '../../utils/pg-error';
 import { emailSchema } from './auth.validation';
+import {
+  NO_DEVICE_CHANGE,
+  issueDeviceCookie,
+  planDeviceCookies,
+  resignDeviceCookie,
+  verifyPresented,
+  type DeviceCookieChange,
+  type PresentedDeviceCookies,
+} from './device-cookie';
+import { accountKey, deviceKey, throttleMessage } from './login-throttle';
+import {
+  claimBucket,
+  readRejection,
+  refundAccount,
+  spendDeviceTrustGrant,
+} from './login-throttle-store';
 import { acquireUserSessionLock } from './session-lock';
 import {
   ConflictError,
+  LoginThrottledError,
   NotImplementedError,
   ServiceUnavailableError,
   UnauthorizedError,
@@ -192,13 +214,90 @@ async function findUserByEmail(email: string): Promise<UserRow | undefined> {
   return user;
 }
 
+/** Longest a step after a commit may hold up the response (see afterCommit). */
+const AFTER_COMMIT_LIMIT_MS = 2000;
+
+/**
+ * Runs a throttle statement that follows a commit (the login refund, the /refresh grant) with a time
+ * limit. The browser's refresh client gives up after 10 s, and a rotated refresh cookie it never
+ * received makes the next replay look like token reuse, which revokes every session. So a slow
+ * database costs a missing cookie or a missed refund, never a late response. Rejects on timeout.
+ */
+function afterCommit<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('after-commit step timed out')),
+      AFTER_COMMIT_LIMIT_MS,
+    );
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The device cookie for a password the request just proved (login, register, reset), minted in
+ * memory after the commit. It must never turn a committed success into an error, so a failure (for
+ * example a stored email that emailSchema would no longer accept) logs and sets no cookie.
+ */
+function mintDeviceCookie(
+  presented: PresentedDeviceCookies,
+  email: string,
+  passwordHash: string,
+): DeviceCookieChange {
+  try {
+    return planDeviceCookies(presented, email, issueDeviceCookie(email, passwordHash, new Date()));
+  } catch {
+    logger.warn({ event: 'device_trust', outcome: 'failed' }, 'Device cookie not issued');
+    return NO_DEVICE_CHANGE;
+  }
+}
+
+/**
+ * The /refresh device-trust step, for a rotation that committed. Never throws. A valid cookie is
+ * re-signed under the same nonce (not a new bucket, not a grant). Otherwise one grant of the mint
+ * budget is spent, and a cookie with a fresh nonce comes only if it was granted. A user with no
+ * password gets nothing.
+ */
+async function refreshDeviceTrust(
+  user: UserRow,
+  presented: PresentedDeviceCookies,
+): Promise<DeviceCookieChange> {
+  const passwordHash = user.passwordHash;
+  if (!passwordHash) return NO_DEVICE_CHANGE;
+  try {
+    const now = new Date();
+    const trusted = verifyPresented(presented, user.email, passwordHash, now);
+    if (trusted) {
+      const signed = resignDeviceCookie(trusted.nonce, user.email, passwordHash, now);
+      logger.info({ event: 'device_trust', outcome: 'resigned' }, 'Device cookie re-signed');
+      return planDeviceCookies(presented, user.email, signed);
+    }
+    if (!(await afterCommit(spendDeviceTrustGrant(user.id)))) {
+      logger.info(
+        { event: 'device_trust', outcome: 'grant_refused' },
+        'Device trust grant refused',
+      );
+      return NO_DEVICE_CHANGE;
+    }
+    const issued = issueDeviceCookie(user.email, passwordHash, now);
+    logger.info({ event: 'device_trust', outcome: 'minted' }, 'Device cookie minted');
+    return planDeviceCookies(presented, user.email, issued);
+  } catch {
+    logger.warn({ event: 'device_trust', outcome: 'failed' }, 'Device cookie not issued');
+    return NO_DEVICE_CHANGE;
+  }
+}
+
 export interface RegisterInput {
   email: string;
   password: string;
   displayName: string;
 }
 
-export async function registerUser(data: RegisterInput): Promise<AuthResult> {
+export async function registerUser(
+  data: RegisterInput,
+  presented: PresentedDeviceCookies = {},
+): Promise<AuthResult & { device: DeviceCookieChange }> {
   const existing = await findUserByEmail(data.email);
   if (existing) {
     throw new ConflictError('An account with this email already exists');
@@ -219,7 +318,11 @@ export async function registerUser(data: RegisterInput): Promise<AuthResult> {
     throw new Error('Failed to create user');
   }
 
-  return issueAuthResult(user, { passwordHash });
+  const result = await issueAuthResult(user, { passwordHash });
+  return {
+    ...result,
+    device: mintDeviceCookie(presented, result.user.email, passwordHash),
+  };
 }
 
 export interface LoginInput {
@@ -227,28 +330,144 @@ export interface LoginInput {
   password: string;
 }
 
-export async function loginUser(data: LoginInput): Promise<AuthResult> {
-  const user = await findUserByEmail(data.email);
+/** The bucket a login attempt was counted against, and the key to refund. */
+interface Claimed {
+  bucket: 'device' | 'account';
+  key: string;
+}
 
-  if (!user) {
+/**
+ * A loggable class for an error that has no SQLSTATE (ECONNREFUSED, a dropped connection). drizzle
+ * wraps every driver error in a DrizzleQueryError (name "Error", no code), so this walks the cause
+ * chain, bounded and cycle-safe like pgErrorCode: the first Node system code (a short upper-case
+ * string) wins, else the innermost error's name. Never the message or any other field.
+ */
+function safeErrorClass(err: unknown): string | undefined {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  let name: string | undefined;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) break;
+    seen.add(current);
+    const fields = current as { code?: unknown; name?: unknown; cause?: unknown };
+    if (typeof fields.code === 'string' && /^[A-Z][A-Z0-9_]{1,24}$/.test(fields.code)) {
+      return fields.code;
+    }
+    if (typeof fields.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(fields.name)) {
+      name = fields.name;
+    }
+    current = fields.cause;
+  }
+  return name;
+}
+
+const keyTag = (key: string) => key.slice(0, 12);
+
+function throttled(claimed: Claimed['bucket'], key: string, retryAfterSeconds: number) {
+  logger.info(
+    {
+      event: 'login_throttle',
+      outcome: 'throttled',
+      bucket: claimed,
+      keyTag: keyTag(key),
+      retryAfterS: retryAfterSeconds,
+    },
+    'Login throttled',
+  );
+  return new LoginThrottledError(throttleMessage(retryAfterSeconds), retryAfterSeconds);
+}
+
+/**
+ * Counts this attempt before bcrypt runs. A valid device cookie for this email and password hash
+ * claims its own bucket, and a rejected claim there is a 429 with no fallback to the account bucket
+ * (a cookie never buys two budgets), unless that device bucket is locked for good: then the cookie
+ * is ignored. Everything else claims the account bucket. Throws LoginThrottledError, or whatever
+ * the store throws; the caller maps the latter to a 503.
+ */
+async function claimForLogin(
+  email: string,
+  passwordHash: string | null,
+  presented: PresentedDeviceCookies,
+): Promise<Claimed> {
+  const trusted = passwordHash ? verifyPresented(presented, email, passwordHash, new Date()) : null;
+  if (trusted) {
+    const key = deviceKey(trusted.nonce, trusted.kid);
+    if ((await claimBucket(key, true)) !== null) return { bucket: 'device', key };
+    const rejection = await readRejection(key);
+    if (!rejection.locked) throw throttled('device', key, rejection.retryAfterSeconds);
+    logger.warn({ event: 'login_throttle', outcome: 'device_locked' }, 'Device bucket locked');
+  }
+  const key = accountKey(email);
+  if ((await claimBucket(key, false)) === null) {
+    throw throttled('account', key, (await readRejection(key)).retryAfterSeconds);
+  }
+  return { bucket: 'account', key };
+}
+
+/**
+ * Order: the user read, the throttle claim (a single statement on the pool, before bcrypt, so no row
+ * lock is held across it), bcrypt, the session issue (S), and only after it commits the refund and
+ * the device cookie. A claim error is a 503 and bcrypt never runs. Throttle statements never run
+ * inside the S transaction (session-lock.ts (d), login-throttle-store.ts T2).
+ */
+export async function loginUser(
+  data: LoginInput,
+  presented: PresentedDeviceCookies = {},
+): Promise<AuthResult & { device: DeviceCookieChange }> {
+  const user = await findUserByEmail(data.email);
+  const passwordHash = user?.passwordHash ?? null;
+
+  let claimed: Claimed;
+  try {
+    claimed = await claimForLogin(data.email, passwordHash, presented);
+  } catch (err) {
+    if (err instanceof LoginThrottledError) throw err;
+    // A code or a class only: a driver error's message and parameters can carry the email.
+    logger.error(
+      {
+        event: 'login_throttle',
+        outcome: 'store_error',
+        code: pgErrorCode(err),
+        errorClass: safeErrorClass(err),
+      },
+      'Login throttle store failed',
+    );
+    throw new ServiceUnavailableError();
+  }
+
+  const failed = () => {
+    logger.info({ event: 'login', outcome: 'failed', bucket: claimed.bucket }, 'Login failed');
+    return new UnauthorizedError('Invalid email or password');
+  };
+
+  if (!user || !passwordHash) {
     // Run a bcrypt compare against a dummy hash so this branch takes the
     // same time as a real password mismatch (timing-safe against account
     // enumeration).
     await bcrypt.compare(data.password, DUMMY_HASH);
-    throw new UnauthorizedError('Invalid email or password');
+    throw failed();
   }
 
-  if (!user.passwordHash) {
-    await bcrypt.compare(data.password, DUMMY_HASH);
-    throw new UnauthorizedError('Invalid email or password');
-  }
-
-  const valid = await bcrypt.compare(data.password, user.passwordHash);
+  const valid = await bcrypt.compare(data.password, passwordHash);
   if (!valid) {
-    throw new UnauthorizedError('Invalid email or password');
+    throw failed();
   }
 
-  return issueAuthResult(user, { passwordHash: user.passwordHash });
+  // Its 401 (credential_changed) and 503 propagate: no refund and no cookie for a login that
+  // didn't get a session.
+  const result = await issueAuthResult(user, { passwordHash });
+
+  if (claimed.bucket === 'account') {
+    // The attempt was counted up front; a correct password gives it back. The key claimed above, not
+    // one recomputed from the row, and only after the commit.
+    try {
+      await afterCommit(refundAccount(claimed.key));
+    } catch {
+      logger.warn({ event: 'login_throttle', outcome: 'refund_failed' }, 'Throttle refund failed');
+    }
+  }
+
+  return { ...result, device: mintDeviceCookie(presented, result.user.email, passwordHash) };
 }
 
 type RotationOutcome =
@@ -294,7 +513,10 @@ export function classifyRevokedReplay(
  * family. The transaction returns an outcome instead of throwing: an error thrown inside it would
  * roll back the revoke-all that reuse detection does there.
  */
-export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResult> {
+export async function rotateRefreshToken(
+  rawOldToken: string,
+  presented: PresentedDeviceCookies = {},
+): Promise<AuthResult & { device: DeviceCookieChange }> {
   const tokenHash = hashToken(rawOldToken);
 
   const outcome = await db.transaction(async (tx): Promise<RotationOutcome> => {
@@ -380,7 +602,9 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
   });
 
   switch (outcome.kind) {
-    case 'rotated':
+    case 'rotated': {
+      // After the commit, outside any transaction, from the user row read under S.
+      const device = await refreshDeviceTrust(outcome.user, presented);
       return {
         user: toAuthUser(outcome.user),
         accessToken: signAccessToken({
@@ -389,7 +613,9 @@ export async function rotateRefreshToken(rawOldToken: string): Promise<AuthResul
           role: outcome.user.role,
         }),
         refreshToken: outcome.rawToken,
+        device,
       };
+    }
     case 'expired':
       throw new UnauthorizedError('Refresh token expired');
     case 'superseded':
@@ -744,7 +970,11 @@ export async function requestPasswordReset(email: string): Promise<void> {
  * tokens (the transaction commits through an outcome return, it is not rolled back), no password is
  * written and no session is revoked.
  */
-export async function resetPassword(token: string, newPassword: string): Promise<void> {
+export async function resetPassword(
+  token: string,
+  newPassword: string,
+  presented: PresentedDeviceCookies = {},
+): Promise<{ device: DeviceCookieChange }> {
   const tokenHash = hashToken(token);
   const invalid = () => new ValidationError('Invalid or expired reset token');
 
@@ -766,7 +996,7 @@ export async function resetPassword(token: string, newPassword: string): Promise
 
   const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
 
-  let outcome: 'reset' | 'refused_google';
+  let outcome: { kind: 'reset'; email: string } | 'refused_google';
   try {
     outcome = await db.transaction(async (tx) => {
       await acquireUserSessionLock(tx, userId);
@@ -807,13 +1037,13 @@ export async function resetPassword(token: string, newPassword: string): Promise
         .update(users)
         .set({ passwordHash, updatedAt: now })
         .where(and(eq(users.id, userId), isNull(users.googleId)))
-        .returning({ id: users.id });
+        .returning({ id: users.id, email: users.email });
       if (!written) {
         return 'refused_google' as const;
       }
 
       await revokeAllUserTokens(userId, 'PASSWORD_RESET', tx);
-      return 'reset' as const;
+      return { kind: 'reset' as const, email: written.email };
     });
   } catch (err) {
     // Under S two redeems for one user serialize, so this can only be a lock-order regression:
@@ -836,4 +1066,7 @@ export async function resetPassword(token: string, newPassword: string): Promise
     );
     throw invalid();
   }
+  // Only a completed reset proves the new password: the cookie binds to it and replaces this
+  // browser's cookie for the account, and every older cookie dies through the hash binding.
+  return { device: mintDeviceCookie(presented, outcome.email, passwordHash) };
 }

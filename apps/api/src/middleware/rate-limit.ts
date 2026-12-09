@@ -62,6 +62,11 @@ export function createRateLimiters(): RateLimiters {
     windowMs: 15 * 60 * 1000,
     limit: 10,
     skipSuccessfulRequests: true,
+    // A per-account throttle 429 is cheap (no bcrypt) and says nothing about this IP, so it isn't
+    // counted. Festival wifi and CGNAT put many people behind one IP, and this budget also covers
+    // /google and /reset-password.
+    requestWasSuccessful: (_req: Request, res: Response) =>
+      res.statusCode < 400 || res.locals.loginThrottled === true,
   });
 
   const signupAndRecovery = rateLimit({

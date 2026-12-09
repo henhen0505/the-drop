@@ -127,6 +127,13 @@
       "when": 1796744783412,
       "tag": "0017_users_email_normalized",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796773685874,
+      "tag": "0018_login_throttle",
+      "breakpoints": true
     }
   ]
 }

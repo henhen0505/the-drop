@@ -367,7 +367,7 @@ describe('resetPassword against real Postgres', () => {
     expect(await passwordHashOf(userId)).toBe(hashBefore);
     expect(await tokensOf(userId)).toEqual(sessionsBefore);
     // The same token works once the fault is gone.
-    await expect(resetPassword(rawToken, NEW_PASSWORD)).resolves.toBeUndefined();
+    await expect(resetPassword(rawToken, NEW_PASSWORD)).resolves.toHaveProperty('device');
     expect(await bcrypt.compare(NEW_PASSWORD, await passwordHashOf(userId))).toBe(true);
   });
 
@@ -387,7 +387,7 @@ describe('resetPassword against real Postgres', () => {
     expect((await resetRow(rawToken)).usedAt).toBeNull();
     expect(await passwordHashOf(userId)).toBe(hashBefore);
     expect(await tokensOf(userId)).toEqual(sessionsBefore);
-    await expect(resetPassword(rawToken, NEW_PASSWORD)).resolves.toBeUndefined();
+    await expect(resetPassword(rawToken, NEW_PASSWORD)).resolves.toHaveProperty('device');
     expect(await bcrypt.compare(NEW_PASSWORD, await passwordHashOf(userId))).toBe(true);
   });
 
@@ -497,7 +497,7 @@ describe('resetPassword against real Postgres', () => {
 
     // Another user's outstanding token is untouched and still redeems.
     expect((await resetRow(tokenC)).usedAt).toBeNull();
-    await expect(resetPassword(tokenC, 'password-from-c')).resolves.toBeUndefined();
+    await expect(resetPassword(tokenC, 'password-from-c')).resolves.toHaveProperty('device');
     expect(await bcrypt.compare('password-from-c', await passwordHashOf(otherId))).toBe(true);
   });
 

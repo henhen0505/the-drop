@@ -436,6 +436,10 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  // loginUser and rotateRefreshToken write throttle and grant rows, which have no foreign key to
+  // users, so deleting the test users doesn't remove them. Realdb files run one at a time.
+  await db.execute(sql`DELETE FROM login_throttle`);
+  await db.execute(sql`DELETE FROM device_trust_grants`);
   await pool.end();
 });
 

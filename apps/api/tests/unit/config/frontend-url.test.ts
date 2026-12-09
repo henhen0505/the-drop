@@ -1,12 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Keep a local apps/api/.env from filling in FRONTEND_URL behind the test's back.
 vi.mock('dotenv/config', () => ({}));
+
+// Whatever the shell had when the file loaded (usually nothing).
+const shellSecret = process.env.LOGIN_THROTTLE_SECRET;
 
 let savedEnv: NodeJS.ProcessEnv;
 
 beforeEach(() => {
   savedEnv = { ...process.env };
+  // Deployed configs now require the login-throttle secret; these cases are about something else.
+  process.env.LOGIN_THROTTLE_SECRET = 'fixture-throttle-secret-32-characters!';
   vi.resetModules();
 });
 
@@ -39,4 +44,10 @@ describe('FRONTEND_URL config check', () => {
     const { config } = await import('../../../src/config/index');
     expect(config.frontendUrl).toBeUndefined();
   });
+});
+
+// The fixture secret is set after savedEnv is taken, so afterEach removes it again. Compared as a
+// boolean, so a secret set in the shell is never printed.
+afterAll(() => {
+  expect(process.env.LOGIN_THROTTLE_SECRET === shellSecret).toBe(true);
 });

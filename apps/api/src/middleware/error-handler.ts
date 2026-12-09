@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { config } from '../config/index';
 import { logger } from '../utils/logger';
-import { AppError } from '../utils/errors';
+import { AppError, LoginThrottledError } from '../utils/errors';
 
 interface ErrorEnvelope {
   error: {
@@ -65,6 +65,11 @@ export function errorHandler(
     const body: ErrorEnvelope = {
       error: { code: err.code, message: err.message, details: err.details },
     };
+    if (err instanceof LoginThrottledError) {
+      // rate-limit.ts reads the flag on `finish`, so a throttled login doesn't spend the IP budget.
+      res.set('Retry-After', String(err.retryAfterSeconds));
+      res.locals.loginThrottled = true;
+    }
     res.status(err.statusCode).json(body);
     return;
   }

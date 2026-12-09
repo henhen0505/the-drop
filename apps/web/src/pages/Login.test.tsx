@@ -165,6 +165,36 @@ describe('Login redirects', () => {
     expect(screen.getByText('Invalid email or password')).toBeInTheDocument();
     expect(page.paths).toEqual(['/login']);
   });
+
+  it('W1: a throttled sign-in (429) shows the server message and the form stays usable', async () => {
+    const message = 'Too many sign-in attempts. Try again in 2 minutes.';
+    const login = vi.fn(() =>
+      Promise.reject(
+        new ApiRequestError(
+          {
+            error: {
+              code: 'RATE_LIMITED',
+              message,
+              details: { retryAfterSeconds: 90, scope: 'account' },
+            },
+          },
+          429,
+        ),
+      ),
+    );
+    const page = renderLogin(authValue({ login }));
+    fillAndSubmit();
+    await act(async () => undefined);
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(page.paths).toEqual(['/login']);
+    // Nothing is disabled or cleared: the person can fix a typo and try again once the wait is over.
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
+    expect(screen.getByLabelText('Email')).toHaveValue('b@x.com');
+    fillAndSubmit();
+    await act(async () => undefined);
+    expect(login).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Login reset link and notice', () => {

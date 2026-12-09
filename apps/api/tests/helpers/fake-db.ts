@@ -1,3 +1,5 @@
+import { vi } from 'vitest';
+
 export interface RecordedStep {
   name: string;
   args: unknown[];
@@ -111,6 +113,48 @@ export function installFakeDb(
   transaction?.mockImplementation?.((cb) => cb(tx));
 
   return { tx, ops: fake.ops };
+}
+
+let transactionDepth = 0;
+
+/** True while a transaction callback installed by installFakeDbTrappingPool is running. */
+export function inTransaction(): boolean {
+  return transactionDepth > 0;
+}
+
+/**
+ * installFakeDb sends db.* and tx.* to one recorder, so a query that wrongly goes through `db` while
+ * the session lock is held would look like a tx query. This makes db.select/insert/update/execute
+ * throw for as long as a transaction callback is running (invariant (d): that is the pool-hang bug).
+ * Queries before or after the transaction still reach the fake. inTransaction() reports the same
+ * window, so a mocked store can assert it is never called inside one (rule T2).
+ */
+export function installFakeDbTrappingPool(
+  db: MockableDb,
+  results: unknown[] = [],
+  resolver?: OpResolver,
+): { tx: never; ops: RecordedOp[] } {
+  const fake = installFakeDb(db, results, resolver);
+  const methods = ['select', 'insert', 'update', 'execute'] as const;
+  type AnyMock = ReturnType<typeof vi.fn>;
+  const mock = (name: string) => db[name] as AnyMock;
+  const transaction = mock('transaction');
+  const runTransaction = transaction.getMockImplementation() as (cb: unknown) => unknown;
+  transaction.mockImplementation(((cb: unknown) => {
+    const outside = methods.map((m) => mock(m).getMockImplementation());
+    methods.forEach((m) =>
+      mock(m).mockImplementation((() => {
+        throw new Error(`db.${m} called inside a transaction that holds the session lock`);
+      }) as never),
+    );
+    transactionDepth += 1;
+    const restore = () => {
+      transactionDepth -= 1;
+      methods.forEach((m, i) => mock(m).mockImplementation(outside[i] as never));
+    };
+    return Promise.resolve(runTransaction(cb)).finally(restore);
+  }) as never);
+  return fake;
 }
 
 export function whereOf(

@@ -96,11 +96,14 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
 import { createApp } from '../../src/app';
 import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
+import { NO_DEVICE_CHANGE } from '../../src/modules/auth/device-cookie';
 import { settleDetached } from '../../src/utils/detached';
 import { logger } from '../../src/utils/logger';
 import {
   ConflictError,
+  LoginThrottledError,
   NotImplementedError,
+  RateLimitedError,
   ServiceUnavailableError,
   UnauthorizedError,
 } from '../../src/utils/errors';
@@ -127,6 +130,7 @@ describe('POST /api/v1/auth/register', () => {
       },
       accessToken: 'at-123',
       refreshToken: 'rt-123',
+      device: NO_DEVICE_CHANGE,
     });
 
     const res = await supertest(app)
@@ -191,6 +195,7 @@ describe('POST /api/v1/auth/login', () => {
       },
       accessToken: 'at-456',
       refreshToken: 'rt-456',
+      device: NO_DEVICE_CHANGE,
     });
 
     const res = await supertest(app)
@@ -238,6 +243,7 @@ describe('POST /api/v1/auth/refresh', () => {
       },
       accessToken: 'at-new',
       refreshToken: 'rt-new',
+      device: NO_DEVICE_CHANGE,
     });
 
     const res = await supertest(app)
@@ -529,7 +535,7 @@ describe('POST /api/v1/auth/reset-password', () => {
   });
 
   it('returns 200 on successful reset', async () => {
-    vi.mocked(authService.resetPassword).mockResolvedValue(undefined);
+    vi.mocked(authService.resetPassword).mockResolvedValue({ device: NO_DEVICE_CHANGE });
 
     const res = await supertest(app)
       .post('/api/v1/auth/reset-password')
@@ -632,7 +638,7 @@ describe('same-origin guard on the auth routes', () => {
 
   it('still accepts same-origin forgot-password and reset-password requests', async () => {
     vi.mocked(authService.requestPasswordReset).mockResolvedValue(undefined);
-    vi.mocked(authService.resetPassword).mockResolvedValue(undefined);
+    vi.mocked(authService.resetPassword).mockResolvedValue({ device: NO_DEVICE_CHANGE });
 
     const forgot = await supertest(app)
       .post('/api/v1/auth/forgot-password')
@@ -664,6 +670,7 @@ describe('refresh and logout session handling', () => {
       },
       accessToken: 'at-new',
       refreshToken: 'rt-new',
+      device: NO_DEVICE_CHANGE,
     });
 
     const res = await supertest(app)
@@ -724,6 +731,7 @@ describe('auth responses carry no csrfToken', () => {
     },
     accessToken: 'at',
     refreshToken: 'rt',
+    device: NO_DEVICE_CHANGE,
   };
 
   beforeEach(() => {
@@ -758,5 +766,261 @@ describe('auth responses carry no csrfToken', () => {
       expect(res.body.data.accessToken).toBe('at');
       expect(JSON.stringify(res.body)).not.toContain('csrfToken');
     }
+  });
+});
+
+const USER = {
+  id: 'u1',
+  email: 'test@test.com',
+  displayName: 'Test',
+  role: 'USER',
+  avatarUrl: null,
+};
+const DT_NAME = 'dt_0123456789abcdef';
+const DT_OLD = 'dt_fedcba9876543210';
+const DEVICE_CHANGE = {
+  set: { name: DT_NAME, value: 'v1.aaaaaaaa.nonce.1.mac' },
+  expire: [DT_OLD],
+};
+const setCookies = (res: { headers: Record<string, unknown> }): string[] =>
+  ([] as string[]).concat((res.headers['set-cookie'] as string[] | undefined) ?? []);
+
+type Agent = ReturnType<typeof supertest>;
+
+/** One call per route that issues a device cookie, with its service mock resolved to `device`. */
+const deviceRoutes = [
+  {
+    name: 'login',
+    send: (agent: Agent, cookie?: string) =>
+      withCookie(agent.post('/api/v1/auth/login'), cookie).send({
+        email: 'test@test.com',
+        password: 'password123',
+      }),
+    mock: (device: typeof DEVICE_CHANGE) =>
+      vi.mocked(authService.loginUser).mockResolvedValue({
+        user: USER,
+        accessToken: 'at',
+        refreshToken: 'rt-1',
+        device,
+      } as never),
+  },
+  {
+    name: 'register',
+    send: (agent: Agent, cookie?: string) =>
+      withCookie(agent.post('/api/v1/auth/register'), cookie).send({
+        email: 'test@test.com',
+        password: 'password123',
+        displayName: 'Test',
+      }),
+    mock: (device: typeof DEVICE_CHANGE) =>
+      vi.mocked(authService.registerUser).mockResolvedValue({
+        user: USER,
+        accessToken: 'at',
+        refreshToken: 'rt-1',
+        device,
+      } as never),
+  },
+  {
+    name: 'refresh',
+    send: (agent: Agent, cookie = 'refreshToken=rt-0') =>
+      withCookie(agent.post('/api/v1/auth/refresh'), cookie).set('X-CSRF-Token', '1'),
+    mock: (device: typeof DEVICE_CHANGE) =>
+      vi.mocked(authService.rotateRefreshToken).mockResolvedValue({
+        user: USER,
+        accessToken: 'at',
+        refreshToken: 'rt-1',
+        device,
+      } as never),
+  },
+  {
+    name: 'reset-password',
+    send: (agent: Agent, cookie?: string) =>
+      withCookie(agent.post('/api/v1/auth/reset-password'), cookie).send({
+        token: 't',
+        newPassword: 'password123',
+      }),
+    mock: (device: typeof DEVICE_CHANGE) =>
+      vi.mocked(authService.resetPassword).mockResolvedValue({ device } as never),
+  },
+];
+
+function withCookie(req: supertest.Test, cookie?: string): supertest.Test {
+  return cookie ? req.set('Cookie', cookie) : req;
+}
+
+describe('H1: the login throttle 429', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('carries Retry-After, RATE_LIMITED and the details, and no other throttle header', async () => {
+    vi.mocked(authService.loginUser).mockRejectedValue(
+      new LoginThrottledError('Too many sign-in attempts. Try again in 2 minutes.', 90),
+    );
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'test@test.com', password: 'password123' });
+
+    expect(res.status).toBe(429);
+    expect(res.headers['retry-after']).toBe('90');
+    expect(res.body.error).toEqual({
+      code: 'RATE_LIMITED',
+      message: 'Too many sign-in attempts. Try again in 2 minutes.',
+      details: { retryAfterSeconds: 90, scope: 'account' },
+    });
+    expect(Object.keys(res.headers).filter((h) => /ratelimit/i.test(h))).toEqual([]);
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('a plain 429 from the IP limiter has no Retry-After from the throttle', async () => {
+    vi.mocked(authService.loginUser).mockRejectedValue(new RateLimitedError());
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'test@test.com', password: 'password123' });
+    expect(res.status).toBe(429);
+    expect(res.headers['retry-after']).toBeUndefined();
+  });
+});
+
+describe('H3: device cookies are set and expired on every route that issues them', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each(deviceRoutes)('$name sets dt_* with the device cookie attributes', async (route) => {
+    route.mock(DEVICE_CHANGE);
+
+    const res = await route.send(supertest(app));
+
+    expect(res.status).toBeLessThan(300);
+    const cookies = setCookies(res);
+    const device = cookies.find((c) => c.startsWith(`${DT_NAME}=`));
+    expect(device).toBeDefined();
+    expect(device).toContain(`${DT_NAME}=v1.aaaaaaaa.nonce.1.mac`);
+    expect(device).toContain('HttpOnly');
+    expect(device).toContain('SameSite=Strict');
+    expect(device).toContain('Path=/api/v1/auth');
+    // Express wants milliseconds: 90 days is 7,776,000 seconds on the wire.
+    expect(device).toContain('Max-Age=7776000');
+    // NODE_ENV=test: the refresh cookie is not Secure, so neither is this one.
+    expect(device).not.toContain('Secure');
+    const expired = cookies.find((c) => c.startsWith(`${DT_OLD}=`));
+    expect(expired).toBeDefined();
+    expect(expired).toContain('Max-Age=0');
+    expect(expired).toContain('Path=/api/v1/auth');
+  });
+
+  it.each(deviceRoutes)('$name sets no dt_* when the service changes nothing', async (route) => {
+    route.mock({ set: null, expire: [] } as never);
+    const res = await route.send(supertest(app));
+    expect(res.status).toBeLessThan(300);
+    expect(setCookies(res).filter((c) => c.startsWith('dt_'))).toEqual([]);
+  });
+});
+
+describe('H3 under a production config: both cookies are Secure (W1c)', () => {
+  const saved = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.resetModules();
+  });
+
+  it.each(['login', 'register', 'refresh', 'reset-password'])(
+    '%s: the refresh cookie and the device cookie both carry Secure',
+    async (name) => {
+      process.env.NODE_ENV = 'production';
+      process.env.FRONTEND_URL = 'https://app.example';
+      process.env.LOGIN_THROTTLE_SECRET = 'production-throttle-secret-32-chars!!';
+      vi.resetModules();
+      const prodApp = (await import('../../src/app')).createApp();
+      const prodService = await import('../../src/modules/auth/auth.service');
+      const result = {
+        user: USER,
+        accessToken: 'at',
+        refreshToken: 'rt-1',
+        device: DEVICE_CHANGE,
+      } as never;
+      vi.mocked(prodService.loginUser).mockResolvedValue(result);
+      vi.mocked(prodService.registerUser).mockResolvedValue(result);
+      vi.mocked(prodService.rotateRefreshToken).mockResolvedValue(result);
+      vi.mocked(prodService.resetPassword).mockResolvedValue({ device: DEVICE_CHANGE } as never);
+      const route = deviceRoutes.find((r) => r.name === name)!;
+
+      const res = await route.send(supertest(prodApp));
+
+      expect(res.status).toBeLessThan(300);
+      const cookies = setCookies(res);
+      const device = cookies.find((c) => c.startsWith(`${DT_NAME}=`));
+      expect(device, name).toContain('Secure');
+      expect(
+        cookies.find((c) => c.startsWith(`${DT_OLD}=`)),
+        name,
+      ).toContain('Secure');
+      if (name !== 'reset-password') {
+        expect(cookies.find((c) => c.startsWith('refreshToken='))).toContain('Secure');
+      }
+    },
+  );
+});
+
+describe('H4: only dt_* cookies reach the service', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  const COOKIES = `refreshToken=rt-0; ${DT_NAME}=value-1; session=abc; dt_short=x; theme=dark`;
+  const PRESENTED = { [DT_NAME]: 'value-1' };
+
+  it('login, register and reset pass the filtered jar', async () => {
+    for (const route of deviceRoutes.filter((r) => r.name !== 'refresh')) {
+      route.mock({ set: null, expire: [] } as never);
+      await route.send(supertest(app), COOKIES);
+    }
+    expect(vi.mocked(authService.loginUser).mock.calls[0]?.[1]).toEqual(PRESENTED);
+    expect(vi.mocked(authService.registerUser).mock.calls[0]?.[1]).toEqual(PRESENTED);
+    expect(vi.mocked(authService.resetPassword).mock.calls[0]?.[2]).toEqual(PRESENTED);
+  });
+
+  it('refresh passes the raw refresh cookie and the filtered jar, and its body is unchanged', async () => {
+    vi.mocked(authService.rotateRefreshToken).mockResolvedValue({
+      user: USER,
+      accessToken: 'at-new',
+      refreshToken: 'rt-new',
+      device: DEVICE_CHANGE,
+    } as never);
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', COOKIES)
+      .set('X-CSRF-Token', '1');
+
+    expect(authService.rotateRefreshToken).toHaveBeenCalledWith('rt-0', PRESENTED);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ data: { accessToken: 'at-new' } });
+  });
+});
+
+describe('H5: validate runs before the service', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('" Victim@X.COM " reaches loginUser as victim@x.com', async () => {
+    vi.mocked(authService.loginUser).mockResolvedValue({
+      user: USER,
+      accessToken: 'at',
+      refreshToken: 'rt',
+      device: NO_DEVICE_CHANGE,
+    });
+
+    await supertest(app)
+      .post('/api/v1/auth/login')
+      .send({ email: ' Victim@X.COM ', password: 'password123' });
+
+    expect(vi.mocked(authService.loginUser).mock.calls[0]?.[0]).toEqual({
+      email: 'victim@x.com',
+      password: 'password123',
+    });
   });
 });

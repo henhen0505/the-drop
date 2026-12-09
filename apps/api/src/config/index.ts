@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
 // 'true' / 'false' only, so a typo like 1 or yes fails boot instead of silently meaning false.
@@ -22,6 +23,17 @@ const envSchema = z
       .min(1, 'DATABASE_URL is required')
       .url('DATABASE_URL must be a valid connection string'),
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+    // HMAC and HKDF input for the login throttle's bucket keys and device cookies. Required when
+    // deployed; elsewhere an absent one becomes a per-process random secret. The PREVIOUS one is set
+    // only during a rotation. Messages name the variable and never print a value.
+    LOGIN_THROTTLE_SECRET: z
+      .string()
+      .min(32, 'LOGIN_THROTTLE_SECRET must be at least 32 characters')
+      .optional(),
+    LOGIN_THROTTLE_SECRET_PREVIOUS: z
+      .string()
+      .min(32, 'LOGIN_THROTTLE_SECRET_PREVIOUS must be at least 32 characters')
+      .optional(),
     FRONTEND_URL: z.string().url().optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     SPOTIFY_CLIENT_ID: z.string().optional(),
@@ -66,6 +78,40 @@ const envSchema = z
           message: `${flag} is not allowed in production or when SSM_PARAM_PREFIX is set`,
           path: [flag],
         });
+      }
+    }
+  })
+  .superRefine((e, ctx) => {
+    const fail = (path: string, message: string) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [path] });
+    const deployed = e.NODE_ENV === 'production' || !!e.SSM_PARAM_PREFIX;
+    if (deployed && !e.LOGIN_THROTTLE_SECRET) {
+      fail(
+        'LOGIN_THROTTLE_SECRET',
+        'LOGIN_THROTTLE_SECRET is required when NODE_ENV=production or SSM_PARAM_PREFIX is set',
+      );
+    }
+    if (e.LOGIN_THROTTLE_SECRET && e.LOGIN_THROTTLE_SECRET === e.JWT_SECRET) {
+      fail('LOGIN_THROTTLE_SECRET', 'LOGIN_THROTTLE_SECRET must differ from JWT_SECRET');
+    }
+    const previous = e.LOGIN_THROTTLE_SECRET_PREVIOUS;
+    if (previous) {
+      if (!e.LOGIN_THROTTLE_SECRET) {
+        fail(
+          'LOGIN_THROTTLE_SECRET_PREVIOUS',
+          'LOGIN_THROTTLE_SECRET_PREVIOUS requires LOGIN_THROTTLE_SECRET',
+        );
+      } else if (previous === e.LOGIN_THROTTLE_SECRET) {
+        fail(
+          'LOGIN_THROTTLE_SECRET_PREVIOUS',
+          'LOGIN_THROTTLE_SECRET_PREVIOUS must differ from LOGIN_THROTTLE_SECRET',
+        );
+      }
+      if (previous === e.JWT_SECRET) {
+        fail(
+          'LOGIN_THROTTLE_SECRET_PREVIOUS',
+          'LOGIN_THROTTLE_SECRET_PREVIOUS must differ from JWT_SECRET',
+        );
       }
     }
   })
@@ -150,5 +196,16 @@ export const config = {
     accessExpiry: env.JWT_ACCESS_EXPIRY,
     refreshDays: env.JWT_REFRESH_DAYS,
     refreshReuseGraceSeconds: env.JWT_REFRESH_REUSE_GRACE_SECONDS,
+  },
+  // Only a non-deployed process can reach the random branch (the schema requires the secret when
+  // deployed). It resets device cookies and throttle keys on every restart, which server.ts warns about.
+  loginThrottle: {
+    secret: env.LOGIN_THROTTLE_SECRET
+      ? Buffer.from(env.LOGIN_THROTTLE_SECRET, 'utf8')
+      : randomBytes(32),
+    previous: env.LOGIN_THROTTLE_SECRET_PREVIOUS
+      ? Buffer.from(env.LOGIN_THROTTLE_SECRET_PREVIOUS, 'utf8')
+      : undefined,
+    ephemeral: !env.LOGIN_THROTTLE_SECRET,
   },
 } as const;

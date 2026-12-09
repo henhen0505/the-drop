@@ -74,6 +74,19 @@ export class RateLimitedError extends AppError {
   }
 }
 
+/**
+ * A login attempt refused by the per-account throttle. The error handler turns `retryAfterSeconds`
+ * into the Retry-After header and marks the response, so it doesn't spend the per-IP budget.
+ */
+export class LoginThrottledError extends RateLimitedError {
+  readonly retryAfterSeconds: number;
+
+  constructor(message: string, retryAfterSeconds: number) {
+    super(message, { retryAfterSeconds, scope: 'account' });
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   readonly statusCode = 503;
   readonly code = 'SERVICE_UNAVAILABLE';

@@ -9,7 +9,8 @@ export const emailSchema = z
   .regex(/^[^\u0080-\uFFFF]*$/, 'Email must use plain ASCII characters')
   .trim()
   .toLowerCase()
-  .email();
+  .email()
+  .max(254);
 
 export const registerSchema = {
   body: z.object({

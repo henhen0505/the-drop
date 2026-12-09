@@ -17,6 +17,14 @@ async function main(): Promise<void> {
   const { logger } = await import('./utils/logger');
   const { createApp } = await import('./app');
 
+  if (config.loginThrottle.ephemeral) {
+    // Only reachable outside deployed environments: config refuses to boot a deployed one without the secret.
+    logger.warn(
+      { event: 'login_throttle', outcome: 'ephemeral_secret' },
+      'LOGIN_THROTTLE_SECRET is not set: device cookies and throttle state reset on restart',
+    );
+  }
+
   const app = createApp();
 
   app.listen(config.port, () => {
