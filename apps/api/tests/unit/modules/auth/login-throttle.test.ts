@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Keep a local apps/api/.env from filling in values behind the test's back.
@@ -61,14 +61,70 @@ describe('U2: the policy numbers keep their ordering', () => {
   });
 });
 
+const SIGN_IN_CODE_SENTENCE =
+  " Signing in on a new device? Use a sign-in code from a device where you're signed in.";
+
 describe('U3: throttleMessage', () => {
-  it('speaks seconds under a minute and rounds minutes up, with singular forms', async () => {
+  it('speaks seconds under a minute and rounds minutes up, with singular forms, then points to a sign-in code', async () => {
     const m = await loadWith({ secret: SECRET_A });
-    expect(m.throttleMessage(30)).toBe('Too many sign-in attempts. Try again in 30 seconds.');
-    expect(m.throttleMessage(1)).toBe('Too many sign-in attempts. Try again in 1 second.');
-    expect(m.throttleMessage(60)).toBe('Too many sign-in attempts. Try again in 1 minute.');
-    expect(m.throttleMessage(61)).toBe('Too many sign-in attempts. Try again in 2 minutes.');
-    expect(m.throttleMessage(3600)).toBe('Too many sign-in attempts. Try again in 60 minutes.');
+    const say = (wait: string) =>
+      `Too many sign-in attempts. Try again in ${wait}.${SIGN_IN_CODE_SENTENCE}`;
+    expect(m.throttleMessage(30)).toBe(say('30 seconds'));
+    expect(m.throttleMessage(1)).toBe(say('1 second'));
+    expect(m.throttleMessage(60)).toBe(say('1 minute'));
+    expect(m.throttleMessage(61)).toBe(say('2 minutes'));
+    expect(m.throttleMessage(3600)).toBe(say('60 minutes'));
+  });
+});
+
+describe('E4: enrolmentCodeHash', () => {
+  const CODE = 'ABCDEFGHJK';
+  const hkdf = (secret: string, label: string) =>
+    Buffer.from(
+      hkdfSync('sha256', secret, Buffer.alloc(0), `the-drop/login-throttle/${label}`, 32),
+    );
+  const hmac = (key: Buffer, input: string) =>
+    createHmac('sha256', key).update(input, 'utf8').digest('hex');
+
+  it('is 64 hex and equals an HMAC under an independently derived enrol key', async () => {
+    const m = await loadWith({ secret: SECRET_A });
+    const hash = m.enrolmentCodeHash(CODE);
+    expect(hash).toMatch(HEX64);
+    expect(hash).toBe(hmac(hkdf(SECRET_A, 'enrol/v1'), `code|${CODE}`));
+    expect(m.enrolmentCodeHash(CODE)).toBe(hash);
+  });
+
+  it('is not a bare SHA-256 of the code', async () => {
+    const m = await loadWith({ secret: SECRET_A });
+    const hash = m.enrolmentCodeHash(CODE);
+    expect(hash).not.toBe(createHash('sha256').update(CODE).digest('hex'));
+    expect(hash).not.toBe(createHash('sha256').update(`code|${CODE}`).digest('hex'));
+  });
+
+  it('changes with LOGIN_THROTTLE_SECRET, and ignores the previous secret', async () => {
+    const a = await loadWith({ secret: SECRET_A });
+    const b = await loadWith({ secret: SECRET_B });
+    expect(b.enrolmentCodeHash(CODE)).not.toBe(a.enrolmentCodeHash(CODE));
+    const rotated = await loadWith({ secret: SECRET_B, previous: SECRET_A });
+    expect(rotated.enrolmentCodeHash(CODE)).toBe(b.enrolmentCodeHash(CODE));
+    expect(rotated.enrolmentCodeHash(CODE)).not.toBe(a.enrolmentCodeHash(CODE));
+  });
+
+  it('uses its own key: it differs from the device key of the same string and from the same input under the other keys', async () => {
+    const m = await loadWith({ secret: SECRET_A });
+    const hash = m.enrolmentCodeHash(CODE);
+    expect(hash).not.toBe(m.deviceKey(CODE));
+    expect(hash).not.toBe(hmac(hkdf(SECRET_A, 'bucket/v1'), `code|${CODE}`));
+    expect(hash).not.toBe(hmac(hkdf(SECRET_A, 'device/v1'), `code|${CODE}`));
+  });
+
+  it('throws on anything that is not a normalised code', async () => {
+    const m = await loadWith({ secret: SECRET_A });
+    expect(() => m.enrolmentCodeHash('abcdefghjk')).toThrow();
+    expect(() => m.enrolmentCodeHash('ABCDE-FGHJK')).toThrow();
+    expect(() => m.enrolmentCodeHash('ABCDEFGHJ')).toThrow();
+    expect(() => m.enrolmentCodeHash('ABCDEFGHJU')).toThrow();
+    expect(() => m.enrolmentCodeHash('')).toThrow();
   });
 });
 

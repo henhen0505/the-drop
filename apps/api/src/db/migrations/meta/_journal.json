@@ -134,6 +134,13 @@
       "when": 1796773685874,
       "tag": "0018_login_throttle",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796782944612,
+      "tag": "0019_device_enrolments",
+      "breakpoints": true
     }
   ]
 }

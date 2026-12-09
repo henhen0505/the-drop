@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../../db/client';
 
 /**
@@ -83,20 +83,30 @@ export async function refundAccount(keyHash: string): Promise<boolean> {
 /**
  * The mint budget for device trust given without a password: at most 2 grants per user in any
  * rolling 24 h. The row holds the two most recent grants, and a new one is allowed when the older
- * is empty or more than 24 h old. The upsert's row lock serialises concurrent grants. True = granted.
+ * is empty or more than 24 h old. The upsert's row lock serialises concurrent grants. It returns a
+ * row when granted and none when refused.
  *
  * The statement reads the clock before it waits for the row lock, so a statement that started first
  * can win the lock second. `greatest` keeps newer_at from moving backwards, which the table's
  * older_at <= newer_at CHECK would otherwise refuse (23514) under a burst.
+ *
+ * The builder is executed through `tx` only by createEnrolment (device-enrolment.service.ts), whose
+ * transaction takes no session lock S, so the grant rolls back with the code it pays for. Every
+ * other caller goes through spendDeviceTrustGrant below, on the pool.
  */
-export async function spendDeviceTrustGrant(userId: string): Promise<boolean> {
-  const { rows } = await db.execute(sql`
+export function deviceTrustGrantSql(userId: string): SQL {
+  return sql`
     INSERT INTO device_trust_grants AS g (user_id, older_at, newer_at)
     VALUES (${userId}::uuid, NULL, clock_timestamp())
     ON CONFLICT (user_id) DO UPDATE SET
       older_at = g.newer_at,
       newer_at = greatest(g.newer_at, excluded.newer_at)
     WHERE g.older_at IS NULL OR g.older_at <= excluded.newer_at - interval '24 hours'
-    RETURNING 1`);
+    RETURNING 1`;
+}
+
+/** Spends one grant of the mint budget in its own autocommit statement. True = granted. */
+export async function spendDeviceTrustGrant(userId: string): Promise<boolean> {
+  const { rows } = await db.execute(deviceTrustGrantSql(userId));
   return rows.length > 0;
 }

@@ -6,13 +6,14 @@ import {
   type SubmissionStatus,
   type UserRole,
 } from '@the-drop/types';
+import { config } from '../../config/index';
 import { db } from '../../db/client';
 import { adminAuditLog } from '../../db/schema/admin';
 import { promoterApplications } from '../../db/schema/promoter-applications';
 import { eventReports } from '../../db/schema/reports';
 import { communitySubmissions } from '../../db/schema/submissions';
 import { users } from '../../db/schema/users';
-import { ConflictError, NotFoundError } from '../../utils/errors';
+import { ConflictError, NotFoundError, NotImplementedError } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { decodeTimestampIdCursor, encodeCursor, parseLimit } from '../../utils/pagination';
 import { isDeadlockDetected } from '../../utils/pg-error';
@@ -20,6 +21,8 @@ import {
   toPromoterApplicationView,
   type PromoterApplicationView,
 } from '../promoters/promoter-application.service';
+import { createEnrolment } from '../auth/device-enrolment.service';
+import { signInLinkFor } from '../auth/sign-in-code';
 import { getPromoterVetting, setUserRole } from '../users/role.service';
 import type { ListAdminUsersQuery, SetUserRoleBody } from './admin-user.validation';
 
@@ -263,4 +266,24 @@ export async function updateUserRole(
     throw err;
   }
   return getAdminUser(targetId);
+}
+
+/**
+ * POST /admin/users/:id/device-enrolment: a 24 h sign-in link for a non-admin password account. The
+ * actor is the verified token's subject (the controller passes it). Refuses an ADMIN-role target,
+ * the actor included, and answers 501 without FRONTEND_URL (only a non-production host can lack it)
+ * before anything is read or spent.
+ */
+export async function createSignInLink(
+  actorId: string,
+  targetId: string,
+): Promise<{ link: string; accountEmail: string; expiresAt: Date }> {
+  const frontendUrl = config.frontendUrl;
+  if (!frontendUrl) throw new NotImplementedError('Sign-in links need FRONTEND_URL');
+  const { code, expiresAt, accountEmail } = await createEnrolment({
+    issuedBy: 'admin',
+    userId: targetId,
+    adminId: actorId,
+  });
+  return { link: signInLinkFor(frontendUrl, code), accountEmail, expiresAt };
 }

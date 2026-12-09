@@ -9,8 +9,10 @@ let savedEnv: NodeJS.ProcessEnv;
 
 beforeEach(() => {
   savedEnv = { ...process.env };
-  // Deployed configs now require the login-throttle secret; these cases are about something else.
+  // Deployed configs now require the login-throttle secret and SUPPORT_CONTACT; these cases are
+  // about something else.
   process.env.LOGIN_THROTTLE_SECRET = 'fixture-throttle-secret-32-characters!';
+  process.env.SUPPORT_CONTACT = 'support@fixture.example';
   vi.resetModules();
   delete process.env.SSM_PARAM_PREFIX;
   process.env.FRONTEND_URL = 'https://app.example';

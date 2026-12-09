@@ -10,6 +10,7 @@ import {
   googleSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  redeemSignInCodeSchema,
 } from './auth.validation';
 
 export function createAuthRouter(
@@ -23,7 +24,9 @@ export function createAuthRouter(
   // handler, so any path Express resolves to the handler passes through it. validate comes after
   // the limiter, so a malformed same-origin attempt still counts.
   // Any new credential-exchange endpoint must also be added to NO_REFRESH_PATHS
-  // in apps/web/src/services/api.ts.
+  // in apps/web/src/services/api.ts. /device-enrolment is one: it trades a code for device trust.
+  // A signed-in call that reads the refresh cookie (/sign-in-codes) is not credential exchange and
+  // stays refreshable.
   router.post(
     '/register',
     requireSameOrigin,
@@ -60,6 +63,15 @@ export function createAuthRouter(
     credentialAttempts,
     validate(resetPasswordSchema),
     controller.resetPassword,
+  );
+
+  router.post('/sign-in-codes', requireSameOrigin, requireAuth, controller.createSignInCode);
+  router.post(
+    '/device-enrolment',
+    requireSameOrigin,
+    credentialAttempts,
+    validate(redeemSignInCodeSchema),
+    controller.redeemSignInCode,
   );
 
   return router;

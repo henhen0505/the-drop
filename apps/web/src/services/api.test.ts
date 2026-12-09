@@ -92,6 +92,7 @@ describe('apiClient 401 refresh-and-retry', () => {
     '/auth/google',
     '/auth/forgot-password',
     '/auth/reset-password',
+    '/auth/device-enrolment',
   ])('rejects a 401 from %s with the original error, without refreshing', async (path) => {
     const tab = await h.openTab();
     await session(tab);
@@ -127,7 +128,7 @@ describe('apiClient 401 refresh-and-retry', () => {
     expect(tab.requests('/auth/refresh')).toEqual([]);
   });
 
-  it.each(['/auth/login/x', '/auth/google/link'])(
+  it.each(['/auth/login/x', '/auth/google/link', '/auth/sign-in-codes'])(
     'refreshes once on a 401 from %s (exact match, not prefix)',
     async (path) => {
       const tab = await h.openTab();

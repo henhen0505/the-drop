@@ -18,6 +18,8 @@ const userIdParams = z.object({ id: z.string().uuid() });
 
 export const getAdminUserSchema = { params: userIdParams };
 
+export const createSignInLinkSchema = { params: userIdParams };
+
 export const setUserRoleSchema = {
   params: userIdParams,
   body: z.object({

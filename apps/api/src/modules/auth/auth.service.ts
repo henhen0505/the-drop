@@ -84,7 +84,7 @@ function toAuthUser(user: UserRow): AuthUser {
   };
 }
 
-function hashToken(rawToken: string): string {
+export function hashToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
 }
 
@@ -239,7 +239,7 @@ function afterCommit<T>(work: Promise<T>): Promise<T> {
  * memory after the commit. It must never turn a committed success into an error, so a failure (for
  * example a stored email that emailSchema would no longer accept) logs and sets no cookie.
  */
-function mintDeviceCookie(
+export function mintDeviceCookie(
   presented: PresentedDeviceCookies,
   email: string,
   passwordHash: string,
@@ -342,7 +342,7 @@ interface Claimed {
  * chain, bounded and cycle-safe like pgErrorCode: the first Node system code (a short upper-case
  * string) wins, else the innermost error's name. Never the message or any other field.
  */
-function safeErrorClass(err: unknown): string | undefined {
+export function safeErrorClass(err: unknown): string | undefined {
   const seen = new Set<unknown>();
   let current: unknown = err;
   let name: string | undefined;
@@ -374,7 +374,11 @@ function throttled(claimed: Claimed['bucket'], key: string, retryAfterSeconds: n
     },
     'Login throttled',
   );
-  return new LoginThrottledError(throttleMessage(retryAfterSeconds), retryAfterSeconds);
+  return new LoginThrottledError(
+    throttleMessage(retryAfterSeconds),
+    retryAfterSeconds,
+    config.supportContact,
+  );
 }
 
 /**

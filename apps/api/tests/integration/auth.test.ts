@@ -22,6 +22,11 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
     .mockReturnValue({ sub: 'user-1', email: 'test@test.com', role: 'USER' }),
 }));
 
+vi.mock('../../src/modules/auth/device-enrolment.service', () => ({
+  createEnrolment: vi.fn(),
+  redeemEnrolment: vi.fn(),
+}));
+
 vi.mock('../../src/modules/venues/venue.service', () => ({
   listVenues: vi.fn(),
   getVenue: vi.fn(),
@@ -96,6 +101,7 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
 import { createApp } from '../../src/app';
 import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
+import * as enrolment from '../../src/modules/auth/device-enrolment.service';
 import { NO_DEVICE_CHANGE } from '../../src/modules/auth/device-cookie';
 import { settleDetached } from '../../src/utils/detached';
 import { logger } from '../../src/utils/logger';
@@ -842,6 +848,16 @@ const deviceRoutes = [
     mock: (device: typeof DEVICE_CHANGE) =>
       vi.mocked(authService.resetPassword).mockResolvedValue({ device } as never),
   },
+  {
+    name: 'device-enrolment',
+    send: (agent: Agent, cookie?: string) =>
+      withCookie(agent.post('/api/v1/auth/device-enrolment'), cookie).send({
+        email: 'test@test.com',
+        code: 'ABCDE-FGHJK',
+      }),
+    mock: (device: typeof DEVICE_CHANGE) =>
+      vi.mocked(enrolment.redeemEnrolment).mockResolvedValue({ device } as never),
+  },
 ];
 
 function withCookie(req: supertest.Test, cookie?: string): supertest.Test {
@@ -880,6 +896,59 @@ describe('H1: the login throttle 429', () => {
       .send({ email: 'test@test.com', password: 'password123' });
     expect(res.status).toBe(429);
     expect(res.headers['retry-after']).toBeUndefined();
+  });
+});
+
+describe('EH6: the 429 carries the support contact when one is configured', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const SENTENCE =
+    " Signing in on a new device? Use a sign-in code from a device where you're signed in.";
+  const contact = config as { supportContact?: string };
+
+  afterEach(() => {
+    contact.supportContact = undefined;
+  });
+
+  it('puts details.supportContact on the wire, and the message ends with the sentence', async () => {
+    contact.supportContact = 'help@the-drop.example';
+    // The real error class and message builder; only the service call is stubbed.
+    const { throttleMessage } = await import('../../src/modules/auth/login-throttle');
+    vi.mocked(authService.loginUser).mockRejectedValue(
+      new LoginThrottledError(throttleMessage(90), 90, config.supportContact),
+    );
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'test@test.com', password: 'password123' });
+
+    expect(res.status).toBe(429);
+    expect(res.body.error.details).toEqual({
+      retryAfterSeconds: 90,
+      scope: 'account',
+      supportContact: 'help@the-drop.example',
+    });
+    expect(res.body.error.message.endsWith(SENTENCE)).toBe(true);
+    expect(res.headers['retry-after']).toBe('90');
+  });
+
+  it('omits the key when none is configured, and H1 stays as it is', async () => {
+    vi.mocked(authService.loginUser).mockRejectedValue(
+      new LoginThrottledError(
+        'Too many sign-in attempts. Try again in 2 minutes.',
+        90,
+        config.supportContact,
+      ),
+    );
+
+    const res = await supertest(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'test@test.com', password: 'password123' });
+
+    expect(res.body.error.details).toEqual({ retryAfterSeconds: 90, scope: 'account' });
+    expect('supportContact' in res.body.error.details).toBe(false);
   });
 });
 
@@ -927,12 +996,13 @@ describe('H3 under a production config: both cookies are Secure (W1c)', () => {
     vi.resetModules();
   });
 
-  it.each(['login', 'register', 'refresh', 'reset-password'])(
+  it.each(['login', 'register', 'refresh', 'reset-password', 'device-enrolment'])(
     '%s: the refresh cookie and the device cookie both carry Secure',
     async (name) => {
       process.env.NODE_ENV = 'production';
       process.env.FRONTEND_URL = 'https://app.example';
       process.env.LOGIN_THROTTLE_SECRET = 'production-throttle-secret-32-chars!!';
+      process.env.SUPPORT_CONTACT = 'support@fixture.example';
       vi.resetModules();
       const prodApp = (await import('../../src/app')).createApp();
       const prodService = await import('../../src/modules/auth/auth.service');
@@ -946,6 +1016,10 @@ describe('H3 under a production config: both cookies are Secure (W1c)', () => {
       vi.mocked(prodService.registerUser).mockResolvedValue(result);
       vi.mocked(prodService.rotateRefreshToken).mockResolvedValue(result);
       vi.mocked(prodService.resetPassword).mockResolvedValue({ device: DEVICE_CHANGE } as never);
+      const prodEnrolment = await import('../../src/modules/auth/device-enrolment.service');
+      vi.mocked(prodEnrolment.redeemEnrolment).mockResolvedValue({
+        device: DEVICE_CHANGE,
+      } as never);
       const route = deviceRoutes.find((r) => r.name === name)!;
 
       const res = await route.send(supertest(prodApp));
@@ -958,7 +1032,7 @@ describe('H3 under a production config: both cookies are Secure (W1c)', () => {
         cookies.find((c) => c.startsWith(`${DT_OLD}=`)),
         name,
       ).toContain('Secure');
-      if (name !== 'reset-password') {
+      if (name !== 'reset-password' && name !== 'device-enrolment') {
         expect(cookies.find((c) => c.startsWith('refreshToken='))).toContain('Secure');
       }
     },
@@ -980,6 +1054,7 @@ describe('H4: only dt_* cookies reach the service', () => {
     expect(vi.mocked(authService.loginUser).mock.calls[0]?.[1]).toEqual(PRESENTED);
     expect(vi.mocked(authService.registerUser).mock.calls[0]?.[1]).toEqual(PRESENTED);
     expect(vi.mocked(authService.resetPassword).mock.calls[0]?.[2]).toEqual(PRESENTED);
+    expect(vi.mocked(enrolment.redeemEnrolment).mock.calls[0]?.[2]).toEqual(PRESENTED);
   });
 
   it('refresh passes the raw refresh cookie and the filtered jar, and its body is unchanged', async () => {

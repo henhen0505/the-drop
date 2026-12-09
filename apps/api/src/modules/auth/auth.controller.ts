@@ -3,8 +3,10 @@ import { config } from '../../config/index';
 import { runDetached } from '../../utils/detached';
 import { UnauthorizedError } from '../../utils/errors';
 import * as authService from './auth.service';
+import * as deviceEnrolmentService from './device-enrolment.service';
 import { presentedDeviceCookies, type DeviceCookieChange } from './device-cookie';
 import { DEVICE_COOKIE_MAX_AGE_S } from './login-throttle';
+import { formatSignInCode } from './sign-in-code';
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
 
@@ -144,5 +146,29 @@ export const resetPassword = asyncHandler(async (req, res) => {
   applyDeviceCookies(res, device);
   res.status(200).json({
     data: { message: 'Password reset successfully.' },
+  });
+});
+
+export const createSignInCode = asyncHandler(async (req, res) => {
+  // Identity is the verified bearer's subject. The refresh cookie only proves that a session of
+  // this user is still live: the service checks its family (R4.14.1).
+  const cookie = req.cookies?.[REFRESH_COOKIE_NAME];
+  const { code, expiresAt } = await deviceEnrolmentService.createEnrolment({
+    issuedBy: 'self',
+    userId: req.user!.id,
+    rawRefreshToken: typeof cookie === 'string' && cookie.length > 0 ? cookie : undefined,
+  });
+  res.status(201).json({ data: { code: formatSignInCode(code), expiresAt } });
+});
+
+export const redeemSignInCode = asyncHandler(async (req, res) => {
+  const { device } = await deviceEnrolmentService.redeemEnrolment(
+    req.body.email,
+    req.body.code,
+    presentedDeviceCookies(req.cookies),
+  );
+  applyDeviceCookies(res, device);
+  res.status(200).json({
+    data: { message: 'Code accepted. Sign in with your password.' },
   });
 });

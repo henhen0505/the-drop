@@ -51,3 +51,27 @@ export interface RefreshResponse {
 export interface NotificationListResponse extends CursorResponse<NotificationItem> {
   unreadCount: number;
 }
+
+/** POST /auth/sign-in-codes: a 10-minute code, in its display form (ABCDE-FGHJK), for another device. */
+export interface SignInCodeResponse {
+  data: {
+    code: string;
+    expiresAt: string;
+  };
+}
+
+/** POST /admin/users/:id/device-enrolment: a 24 h link for a non-admin password account. */
+export interface SignInLinkResponse {
+  data: {
+    link: string;
+    accountEmail: string;
+    expiresAt: string;
+  };
+}
+
+/** POST /auth/device-enrolment: the code was accepted and a device cookie is set. No session. */
+export interface SignInCodeRedeemResponse {
+  data: {
+    message: string;
+  };
+}

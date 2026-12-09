@@ -34,3 +34,10 @@ export const setRole = asyncHandler(async (req, res) => {
   const data = await adminUserService.updateUserRole(req.user!.id, id, body);
   res.json({ data });
 });
+
+export const createSignInLink = asyncHandler(async (req, res) => {
+  const { id } = req.params as { id: string };
+  // The actor is always the verified token's subject, never anything from the body.
+  const data = await adminUserService.createSignInLink(req.user!.id, id);
+  res.status(201).json({ data });
+});

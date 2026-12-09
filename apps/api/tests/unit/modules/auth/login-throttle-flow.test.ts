@@ -1,6 +1,7 @@
 import { createHmac, hkdfSync } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { DrizzleQueryError } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A current and a previous secret for the whole file, so one case can present a cookie signed
@@ -52,7 +53,9 @@ vi.mock('../../../../src/modules/auth/device-cookie', async (importOriginal) => 
 });
 
 import { db } from '../../../../src/db/client';
+import { config } from '../../../../src/config/index';
 import { refreshTokens } from '../../../../src/db/schema/auth';
+import { deviceEnrolments } from '../../../../src/db/schema/device-enrolments';
 import { logger } from '../../../../src/utils/logger';
 import {
   loginUser,
@@ -83,11 +86,14 @@ import {
   inTransaction,
   insertsInto,
   installFakeDbTrappingPool as trapPool,
+  tableOf,
 } from '../../../helpers/fake-db';
 import type { OpResolver } from '../../../helpers/fake-db';
 
 const installFakeDbTrappingPool = (results: unknown[] = [], resolver?: OpResolver) =>
   trapPool(db as never, results, resolver);
+
+const dialect = new PgDialect();
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
 const FAMILY_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -98,6 +104,8 @@ const HASH = '$2b$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234';
 const OLD_HASH = '$2b$12$zzzzzzzzzzzzzzzzzzzzzzuABCDEFGHIJKLMNOPQRSTUVWXYZ01234';
 const LONG_EMAIL = `${'a'.repeat(243)}@example.com`; // 255 characters: emailSchema would reject it
 const NO_CHANGE = { set: null, expire: [] };
+const SIGN_IN_CODE_HINT =
+  "Signing in on a new device? Use a sign-in code from a device where you're signed in.";
 
 const account = (overrides: Record<string, unknown> = {}) => ({
   id: USER_ID,
@@ -242,6 +250,54 @@ describe('login: the claim comes before bcrypt (F1-F4, F8, F10)', () => {
     expect(bcrypt.compare).not.toHaveBeenCalled();
   });
 
+  it('F2b: with config.supportContact set, the 429s for an unknown and a real email stay deep-equal and carry it, for both bucket kinds', async () => {
+    const contact = config as { supportContact?: string };
+    contact.supportContact = 'help@the-drop.example';
+    try {
+      vi.mocked(store.claimBucket).mockResolvedValue(null);
+      vi.mocked(store.readRejection).mockResolvedValue({ locked: false, retryAfterSeconds: 90 });
+
+      installFakeDbTrappingPool([[account()]]);
+      const real = (await thrown(
+        loginUser({ email: EMAIL, password: PASSWORD }),
+      )) as LoginThrottledError;
+      installFakeDbTrappingPool([[]]);
+      const unknown = (await thrown(
+        loginUser({ email: 'nobody@example.com', password: PASSWORD }),
+      )) as LoginThrottledError;
+      const { presented } = trustedJar();
+      installFakeDbTrappingPool([[account()]]);
+      const device = (await thrown(
+        loginUser({ email: EMAIL, password: PASSWORD }, presented),
+      )) as LoginThrottledError;
+
+      const expected = {
+        retryAfterSeconds: 90,
+        scope: 'account',
+        supportContact: 'help@the-drop.example',
+      };
+      expect(real.details).toEqual(expected);
+      expect(unknown.details).toEqual(expected);
+      expect(device.details).toEqual(expected);
+      expect(unknown.message).toBe(real.message);
+      expect(real.message).toContain('Use a sign-in code from a device where you');
+    } finally {
+      contact.supportContact = undefined;
+    }
+  });
+
+  it('F2b: without it the key is absent, not undefined', async () => {
+    vi.mocked(store.claimBucket).mockResolvedValue(null);
+    vi.mocked(store.readRejection).mockResolvedValue({ locked: false, retryAfterSeconds: 90 });
+    installFakeDbTrappingPool([[account()]]);
+
+    const err = (await thrown(
+      loginUser({ email: EMAIL, password: PASSWORD }),
+    )) as LoginThrottledError;
+
+    expect(Object.keys(err.details as object).sort()).toEqual(['retryAfterSeconds', 'scope']);
+  });
+
   it('F3: a device bucket in backoff gives a 429 and the account bucket is never claimed', async () => {
     const { issued, presented } = trustedJar();
     const key = deviceKey(issued.nonce, currentKid());
@@ -316,7 +372,9 @@ describe('login: the claim comes before bcrypt (F1-F4, F8, F10)', () => {
 
     expect(err).toBeInstanceOf(LoginThrottledError);
     expect(err.retryAfterSeconds).toBe(37);
-    expect(err.message).toBe('Too many sign-in attempts. Try again in 37 seconds.');
+    expect(err.message).toBe(
+      `Too many sign-in attempts. Try again in 37 seconds. ${SIGN_IN_CODE_HINT}`,
+    );
 
     // The store's no-row answer is 1 second (PG 9); the service passes it on as it is.
     vi.mocked(store.readRejection).mockResolvedValue({ locked: false, retryAfterSeconds: 1 });
@@ -325,7 +383,9 @@ describe('login: the claim comes before bcrypt (F1-F4, F8, F10)', () => {
       loginUser({ email: EMAIL, password: PASSWORD }),
     )) as LoginThrottledError;
     expect(one.retryAfterSeconds).toBe(1);
-    expect(one.message).toBe('Too many sign-in attempts. Try again in 1 second.');
+    expect(one.message).toBe(
+      `Too many sign-in attempts. Try again in 1 second. ${SIGN_IN_CODE_HINT}`,
+    );
   });
 });
 
@@ -467,6 +527,26 @@ describe('register and reset', () => {
     expect(storeCalls).toEqual([]);
     expect(verifyPresented(jar(device.set!), EMAIL, HASH, new Date())).not.toBeNull();
     expect(verifyPresented(jar(device.set!), EMAIL, OLD_HASH, new Date())).toBeNull();
+  });
+
+  it('F19b: the reset transaction runs no op that names device_enrolments', async () => {
+    const { ops } = installFakeDbTrappingPool(resetQueue([{ id: USER_ID, email: EMAIL }]));
+
+    await resetPassword('raw-token', 'new-password-123');
+
+    expect(ops.length).toBeGreaterThan(5);
+    const names = (op: (typeof ops)[number]) =>
+      tableOf(op) === deviceEnrolments ||
+      op.steps.some((step) =>
+        step.args.some(
+          (arg) =>
+            typeof arg === 'object' &&
+            arg !== null &&
+            'queryChunks' in arg &&
+            dialect.sqlToQuery(arg as never).sql.includes('device_enrolments'),
+        ),
+      );
+    expect(ops.filter(names)).toEqual([]);
   });
 
   it('F20: a refused Google reset issues no cookie and throws the usual error', async () => {

@@ -2,6 +2,7 @@ export * from './enums';
 export * from './users';
 export * from './auth';
 export * from './login-throttle';
+export * from './device-enrolments';
 export * from './genres';
 export * from './artists';
 export * from './venues';

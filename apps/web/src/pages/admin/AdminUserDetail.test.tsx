@@ -271,4 +271,111 @@ describe('AdminUserDetail', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(apiMock.history.put).toHaveLength(1);
   });
+
+  describe('RW-8: the sign-in link', () => {
+    const LINK = 'https://app.example/sign-in-code#code=ABCDEFGHJK';
+    const EXPIRES = '2026-12-09T21:00:00.000Z';
+
+    it('is hidden when the user has no password', async () => {
+      apiMock
+        .onGet(/\/admin\/users\/.+/)
+        .reply(200, { data: detail({ authMethods: { password: false, google: true } }) });
+      renderPage();
+      await screen.findByText('Sign-in methods');
+      expect(screen.queryByText('Sign-in link')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create sign-in link' })).not.toBeInTheDocument();
+    });
+
+    it('is hidden for an ADMIN-role user, whoever is looking', async () => {
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail({ role: 'ADMIN' }) });
+      renderPage();
+      await screen.findByText('Sign-in methods');
+      expect(screen.queryByRole('button', { name: 'Create sign-in link' })).not.toBeInTheDocument();
+    });
+
+    it('creates the link once and shows it, the account email, the warning and the message to paste', async () => {
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail() });
+      apiMock.onPost(`/admin/users/${TARGET_ID}/device-enrolment`).reply(201, {
+        data: { link: LINK, accountEmail: 'target@example.com', expiresAt: EXPIRES },
+      });
+      renderPage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create sign-in link' }));
+
+      const field = await screen.findByLabelText('Sign-in link');
+      expect(field).toHaveValue(LINK);
+      expect(field).toHaveAttribute('readonly');
+      expect(
+        screen.getByText(
+          "Send this link only to target@example.com, the account's registered address, never to an address given in the request.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "This link doesn't sign you in. You'll still enter your password. Only open it if you asked The Drop for help, and check that the address is https://app.example.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Expires /)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
+    it('Copy puts the link on the clipboard', async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail() });
+      apiMock.onPost(`/admin/users/${TARGET_ID}/device-enrolment`).reply(201, {
+        data: { link: LINK, accountEmail: 'target@example.com', expiresAt: EXPIRES },
+      });
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Create sign-in link' }));
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
+    });
+
+    it('N-7: a relative link is shown as text and does not crash the page', async () => {
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail() });
+      apiMock.onPost(`/admin/users/${TARGET_ID}/device-enrolment`).reply(201, {
+        data: {
+          link: '/sign-in-code#code=ABCDEFGHJK',
+          accountEmail: 'target@example.com',
+          expiresAt: EXPIRES,
+        },
+      });
+      renderPage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create sign-in link' }));
+
+      expect(await screen.findByLabelText('Sign-in link')).toHaveValue(
+        '/sign-in-code#code=ABCDEFGHJK',
+      );
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
+    it('an error shows its message and no link', async () => {
+      const message =
+        'This account already added 2 new devices in the last 24 hours. Try again later.';
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail() });
+      apiMock
+        .onPost(`/admin/users/${TARGET_ID}/device-enrolment`)
+        .reply(429, { error: { code: 'RATE_LIMITED', message } });
+      renderPage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create sign-in link' }));
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Sign-in link')).not.toBeInTheDocument();
+    });
+
+    it('a failure that is not an API error shows the generic message', async () => {
+      apiMock.onGet(/\/admin\/users\/.+/).reply(200, { data: detail() });
+      apiMock.onPost(`/admin/users/${TARGET_ID}/device-enrolment`).networkError();
+      renderPage();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Create sign-in link' }));
+
+      expect(await screen.findByText("Couldn't create a sign-in link.")).toBeInTheDocument();
+    });
+  });
 });

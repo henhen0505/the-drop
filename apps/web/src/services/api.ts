@@ -372,6 +372,7 @@ const NO_REFRESH_PATHS: ReadonlySet<string> = new Set([
   '/auth/google',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/auth/device-enrolment',
   '/auth/logout',
   '/auth/refresh',
 ]);

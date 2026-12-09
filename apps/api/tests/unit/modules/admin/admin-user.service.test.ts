@@ -8,6 +8,10 @@ vi.mock('../../../../src/db/client', () => ({
 vi.mock('../../../../src/config', () => ({
   config: { logging: { pretty: false }, submissions: { promoterAutoPublishAfter: 3 } },
 }));
+// createSignInLink (not under test here) reaches the auth module, which reads the throttle secret at import.
+vi.mock('../../../../src/modules/auth/device-enrolment.service', () => ({
+  createEnrolment: vi.fn(),
+}));
 
 import { db } from '../../../../src/db/client';
 import { adminAuditLog } from '../../../../src/db/schema/admin';

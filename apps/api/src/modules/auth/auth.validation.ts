@@ -42,6 +42,15 @@ export const forgotPasswordSchema = {
   }),
 };
 
+// The code is checked for its shape by the service (normalizeSignInCode), so a bad one never reaches
+// the database. The cap only bounds what a client can make the server parse.
+export const redeemSignInCodeSchema = {
+  body: z.object({
+    email: emailSchema,
+    code: z.string().min(1).max(32),
+  }),
+};
+
 export const resetPasswordSchema = {
   body: z.object({
     token: z.string().min(1),

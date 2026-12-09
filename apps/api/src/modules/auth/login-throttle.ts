@@ -1,6 +1,7 @@
 import { createHmac, hkdfSync } from 'node:crypto';
 import { config } from '../../config/index';
 import { emailSchema } from './auth.validation';
+import { CODE_RE } from './sign-in-code';
 
 /**
  * Pure policy and key material for per-account login throttling
@@ -39,10 +40,10 @@ export function throttleMessage(retryAfterSeconds: number): string {
     retryAfterSeconds < 60
       ? plural(retryAfterSeconds, 'second')
       : plural(Math.ceil(retryAfterSeconds / 60), 'minute');
-  return `Too many sign-in attempts. Try again in ${wait}.`;
+  return `Too many sign-in attempts. Try again in ${wait}. Signing in on a new device? Use a sign-in code from a device where you're signed in.`;
 }
 
-// One HKDF-SHA256 extraction per secret, with a separate label per purpose, so the three outputs
+// One HKDF-SHA256 extraction per secret, with a separate label per purpose, so the outputs
 // are independent. The secret is never used as a key directly.
 function derive(secret: Buffer, label: string, length: number): Buffer {
   return Buffer.from(
@@ -54,6 +55,7 @@ interface Keys {
   kid: string;
   bucket: Buffer;
   device: Buffer;
+  enrol: Buffer;
 }
 
 function keysFor(secret: Buffer): Keys {
@@ -62,6 +64,7 @@ function keysFor(secret: Buffer): Keys {
     kid: derive(secret, 'kid/v1', 4).toString('hex'),
     bucket: derive(secret, 'bucket/v1', 32),
     device: derive(secret, 'device/v1', 32),
+    enrol: derive(secret, 'enrol/v1', 32),
   };
 }
 
@@ -108,4 +111,16 @@ export function deviceKey(nonce: string, kid: string = current.kid): string {
   const keys = byKid.get(kid);
   if (!keys) throw new Error('deviceKey: unknown key id');
   return hmacHex(keys.bucket, `d|${nonce}`);
+}
+
+/**
+ * The stored form of a sign-in code: HMAC-SHA-256 under K_enrol, so a database dump alone doesn't
+ * allow an offline search of the code's 50 bits. Current key only, so a secret rotation voids
+ * outstanding codes and links. `code` must be what normalizeSignInCode returns; anything else throws.
+ */
+export function enrolmentCodeHash(code: string): string {
+  if (!CODE_RE.test(code)) {
+    throw new Error('enrolmentCodeHash requires a normalised sign-in code');
+  }
+  return hmacHex(current.enrol, `code|${code}`);
 }

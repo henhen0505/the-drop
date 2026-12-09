@@ -5,6 +5,7 @@ import { GenrePreferencePicker } from '../components/profile/GenrePreferencePick
 import { NotificationToggles } from '../components/profile/NotificationToggles';
 import { PromoterSection } from '../components/profile/PromoterSection';
 import { ProfileForm } from '../components/profile/ProfileForm';
+import { SignInCodeSection } from '../components/profile/SignInCodeSection';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { useAuth } from '../hooks/useAuth';
 import { useGenrePreferences, MAX_GENRE_PREFERENCES } from '../hooks/useGenrePreferences';
@@ -68,6 +69,8 @@ export default function Profile() {
       </section>
 
       <PromoterSection />
+
+      <SignInCodeSection />
 
       {/* Admins edit listings directly and can't report. */}
       {user?.role !== 'ADMIN' && (

@@ -35,6 +35,9 @@ const envSchema = z
       .min(32, 'LOGIN_THROTTLE_SECRET_PREVIOUS must be at least 32 characters')
       .optional(),
     FRONTEND_URL: z.string().url().optional(),
+    // Shown only on the login page's 429 state, so a throttled user can ask for a sign-in link.
+    // Required when deployed (below). The message names the variable and never the value.
+    SUPPORT_CONTACT: z.string().email('SUPPORT_CONTACT must be an email address').optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     SPOTIFY_CLIENT_ID: z.string().optional(),
     SPOTIFY_CLIENT_SECRET: z.string().optional(),
@@ -89,6 +92,12 @@ const envSchema = z
       fail(
         'LOGIN_THROTTLE_SECRET',
         'LOGIN_THROTTLE_SECRET is required when NODE_ENV=production or SSM_PARAM_PREFIX is set',
+      );
+    }
+    if (deployed && !e.SUPPORT_CONTACT) {
+      fail(
+        'SUPPORT_CONTACT',
+        'SUPPORT_CONTACT is required when NODE_ENV=production or SSM_PARAM_PREFIX is set',
       );
     }
     if (e.LOGIN_THROTTLE_SECRET && e.LOGIN_THROTTLE_SECRET === e.JWT_SECRET) {
@@ -161,6 +170,7 @@ export const config = {
     url: env.DATABASE_URL,
   },
   frontendUrl: env.FRONTEND_URL,
+  supportContact: env.SUPPORT_CONTACT,
   logging: {
     pretty: env.LOG_PRETTY,
   },

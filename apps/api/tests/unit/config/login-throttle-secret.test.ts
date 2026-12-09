@@ -17,6 +17,7 @@ beforeEach(() => {
   delete process.env.LOGIN_THROTTLE_SECRET_PREVIOUS;
   process.env.JWT_SECRET = JWT;
   process.env.FRONTEND_URL = 'https://app.example';
+  process.env.SUPPORT_CONTACT = 'support@fixture.example';
 });
 
 afterEach(() => {

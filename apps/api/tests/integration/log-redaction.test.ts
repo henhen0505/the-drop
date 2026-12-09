@@ -107,10 +107,25 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
   markAllRead: vi.fn(),
 }));
 
+vi.mock('../../src/modules/auth/device-enrolment.service', () => ({
+  createEnrolment: vi.fn(),
+  redeemEnrolment: vi.fn(),
+}));
+vi.mock('../../src/modules/admin/admin-user.service', () => ({
+  listAdminUsers: vi.fn(),
+  getAdminUser: vi.fn(),
+  updateUserRole: vi.fn(),
+  createSignInLink: vi.fn(),
+}));
+vi.mock('../../src/modules/users/current-role', () => ({ getCurrentRole: vi.fn() }));
+
 import { createApp } from '../../src/app';
 import { logger, SAFE_REQUEST_HEADERS } from '../../src/utils/logger';
 import { config } from '../../src/config/index';
 import * as authService from '../../src/modules/auth/auth.service';
+import * as enrolment from '../../src/modules/auth/device-enrolment.service';
+import * as adminUserService from '../../src/modules/admin/admin-user.service';
+import * as currentRole from '../../src/modules/users/current-role';
 
 const app = createApp();
 
@@ -240,6 +255,56 @@ describe('log redaction', () => {
     expect(String(res.headers['set-cookie'])).toContain(SECRET_DEVICE_OUT);
     expect(res.status).toBe(200);
     requestLine();
+    expectNoSecrets();
+  });
+
+  it('EH5: a code in a redemption body, and the code and link in the 201 bodies, never reach the log', async () => {
+    const CODE_IN = 'SECRETCODEIN12';
+    const CODE_OUT = 'QQQQQWWWWW';
+    vi.mocked(enrolment.redeemEnrolment).mockResolvedValue({
+      device: { set: { name: 'dt_0123456789abcdef', value: SECRET_DEVICE_OUT }, expire: [] },
+    });
+    vi.mocked(enrolment.createEnrolment).mockResolvedValue({
+      code: CODE_OUT,
+      expiresAt: new Date('2026-12-08T22:00:00Z'),
+      accountEmail: 'test@test.com',
+    });
+    vi.mocked(adminUserService.createSignInLink).mockResolvedValue({
+      link: `https://app.example/sign-in-code#code=${CODE_OUT}`,
+      accountEmail: 'test@test.com',
+      expiresAt: new Date('2026-12-09T21:00:00Z'),
+    });
+    const bodies: string[] = [];
+
+    const redeemed = await supertest(app)
+      .post('/api/v1/auth/device-enrolment')
+      .send({ email: 'test@test.com', code: CODE_IN });
+    const created = await supertest(app)
+      .post('/api/v1/auth/sign-in-codes')
+      .set('Authorization', `Bearer ${SECRET_ACCESS}`)
+      .set('Cookie', `refreshToken=${SECRET_REFRESH}`);
+    vi.mocked(authService.verifyAccessToken).mockReturnValueOnce({
+      sub: 'admin-1',
+      email: 'a@test.com',
+      role: 'ADMIN',
+    });
+    vi.mocked(currentRole.getCurrentRole).mockResolvedValueOnce('ADMIN');
+    const linked = await supertest(app)
+      .post('/api/v1/admin/users/11111111-1111-4111-8111-111111111111/device-enrolment')
+      .set('Authorization', `Bearer ${SECRET_ACCESS}`);
+    for (const res of [redeemed, created, linked]) bodies.push(res.text);
+
+    // The values really are in the responses, so a leak would have been possible.
+    expect(redeemed.status).toBe(200);
+    expect(created.status).toBe(201);
+    expect(linked.status).toBe(201);
+    expect(bodies[1]).toContain('QQQQQ-WWWWW');
+    expect(bodies[2]).toContain(CODE_OUT);
+    const out = output();
+    expect(out).toContain('/api/v1/auth/sign-in-codes');
+    for (const secret of [CODE_IN, CODE_OUT, 'QQQQQ-WWWWW', SECRET_DEVICE_OUT]) {
+      expect(out, secret).not.toContain(secret);
+    }
     expectNoSecrets();
   });
 

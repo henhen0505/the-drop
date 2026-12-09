@@ -20,6 +20,11 @@ vi.mock('../../src/modules/auth/auth.service', () => ({
   }),
 }));
 
+vi.mock('../../src/modules/auth/device-enrolment.service', () => ({
+  createEnrolment: vi.fn(),
+  redeemEnrolment: vi.fn(),
+}));
+
 vi.mock('../../src/modules/venues/venue.service', () => ({
   listVenues: vi.fn(),
   getVenue: vi.fn(),
@@ -97,8 +102,9 @@ import { errorHandler } from '../../src/middleware/error-handler';
 import { createRateLimiters } from '../../src/middleware/rate-limit';
 import { createAuthRouter } from '../../src/modules/auth/auth.router';
 import * as authService from '../../src/modules/auth/auth.service';
+import * as enrolment from '../../src/modules/auth/device-enrolment.service';
 import * as genreService from '../../src/modules/genres/genre.service';
-import { LoginThrottledError, UnauthorizedError } from '../../src/utils/errors';
+import { LoginThrottledError, UnauthorizedError, ValidationError } from '../../src/utils/errors';
 
 type App = ReturnType<typeof createApp>;
 
@@ -279,6 +285,38 @@ describe('credential and signup limits', () => {
     }
     expect((await post(app, '/api/v1/auth/google', { idToken: 'x' }, as)).status).toBe(429);
     expect((await post(app, '/api/v1/auth/reset-password', resetBody, as)).status).toBe(429);
+  });
+
+  it('EH3: counts the failures of device-enrolment in the credential store, so the 11th is a 429', async () => {
+    const app = createApp();
+    vi.mocked(enrolment.redeemEnrolment).mockRejectedValue(
+      new ValidationError('Invalid or expired code'),
+    );
+    const body = { email: 'test@test.com', code: 'ABCDE-FGHJK' };
+
+    for (let i = 0; i < 10; i++) {
+      expect((await post(app, '/api/v1/auth/device-enrolment', body, as)).status).toBe(400);
+    }
+    const res = await post(app, '/api/v1/auth/device-enrolment', body, as);
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(res.headers['x-ratelimit-limit']).toBe('10');
+    expect(enrolment.redeemEnrolment).toHaveBeenCalledTimes(10);
+  });
+
+  it('EH3: shares the credential budget with login, and a successful redemption costs none', async () => {
+    const app = createApp();
+    vi.mocked(authService.loginUser).mockRejectedValue(new UnauthorizedError('bad credentials'));
+    vi.mocked(enrolment.redeemEnrolment).mockResolvedValue({ device: { set: null, expire: [] } });
+    const body = { email: 'test@test.com', code: 'ABCDE-FGHJK' };
+
+    for (let i = 0; i < 15; i++) {
+      expect((await post(app, '/api/v1/auth/device-enrolment', body, as)).status).toBe(200);
+    }
+    for (let i = 0; i < 10; i++) {
+      expect((await post(app, '/api/v1/auth/login', loginBody, as)).status).toBe(401);
+    }
+    expect((await post(app, '/api/v1/auth/device-enrolment', body, as)).status).toBe(429);
   });
 
   it('answers the 11th register with 429 whether earlier ones succeeded or failed', async () => {
@@ -509,6 +547,25 @@ describe('cross-site requests spend no budget', () => {
         expect((await sameOrigin(app, path, body)).status).toBe(429);
       },
     );
+
+    it('N3: 30 cross-site POSTs to device-enrolment get 403 and the 10 same-origin failures after are allowed', async () => {
+      const app = build();
+      vi.mocked(enrolment.redeemEnrolment).mockRejectedValue(new ValidationError('bad'));
+      const body = { email: 'test@test.com', code: 'ABCDE-FGHJK' };
+
+      for (let i = 0; i < 30; i++) {
+        const res = await supertest(app)
+          .post('/api/v1/auth/device-enrolment')
+          .set('Sec-Fetch-Site', 'cross-site')
+          .send(body);
+        expect(res.status).toBe(403);
+      }
+      for (let i = 0; i < 10; i++) {
+        expect((await sameOrigin(app, '/api/v1/auth/device-enrolment', body)).status).toBe(400);
+      }
+      expect((await sameOrigin(app, '/api/v1/auth/device-enrolment', body)).status).toBe(429);
+      expect(enrolment.redeemEnrolment).toHaveBeenCalledTimes(10);
+    });
 
     it.each([
       ['/api/v1/auth/register', registerBody],

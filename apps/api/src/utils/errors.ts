@@ -77,12 +77,18 @@ export class RateLimitedError extends AppError {
 /**
  * A login attempt refused by the per-account throttle. The error handler turns `retryAfterSeconds`
  * into the Retry-After header and marks the response, so it doesn't spend the per-IP budget.
+ * `supportContact` is the address a throttled user can write to for a sign-in link.
  */
 export class LoginThrottledError extends RateLimitedError {
   readonly retryAfterSeconds: number;
 
-  constructor(message: string, retryAfterSeconds: number) {
-    super(message, { retryAfterSeconds, scope: 'account' });
+  constructor(message: string, retryAfterSeconds: number, supportContact?: string) {
+    // The key is left out, not set to undefined, when no contact is configured.
+    super(message, {
+      retryAfterSeconds,
+      scope: 'account',
+      ...(supportContact === undefined ? {} : { supportContact }),
+    });
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }

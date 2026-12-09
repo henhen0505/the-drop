@@ -197,6 +197,119 @@ describe('Login redirects', () => {
   });
 });
 
+describe('RW-6: the sign-in code link and the support line', () => {
+  const CONTACT = 'help@the-drop.example';
+
+  function renderLogin(login: AuthContextValue['login'], state?: unknown) {
+    const auth = {
+      user: null,
+      isAuthenticated: false,
+      isLoading: false,
+      canSignIn: true,
+      logoutPending: false,
+      logoutFailed: false,
+      login,
+      register: vi.fn(),
+      logout: vi.fn(),
+      loginWithGoogle: vi.fn(),
+      retryLogout: vi.fn(),
+      updateUser: vi.fn(),
+    } as AuthContextValue;
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state }]}>
+        <AuthContext.Provider value={auth}>
+          <Login />
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    );
+  }
+
+  const throttled = (details: Record<string, unknown>) =>
+    vi.fn(() =>
+      Promise.reject(
+        new ApiRequestError(
+          {
+            error: {
+              code: 'RATE_LIMITED',
+              message: 'Too many sign-in attempts. Try again in 2 minutes.',
+              details,
+            },
+          },
+          429,
+        ),
+      ),
+    );
+
+  it('a 429 with details.supportContact shows the support line with a mailto link', async () => {
+    renderLogin(throttled({ retryAfterSeconds: 90, scope: 'account', supportContact: CONTACT }));
+    fillAndSubmit();
+    await act(async () => undefined);
+
+    const link = screen.getByRole('link', { name: CONTACT });
+    expect(link).toHaveAttribute('href', `mailto:${CONTACT}`);
+    expect(link.closest('p')).toHaveTextContent(
+      `Can't sign in on any device? Email ${CONTACT} and we'll send a sign-in link to your account's email address.`,
+    );
+    // The 429 message itself is still shown.
+    expect(
+      screen.getByText('Too many sign-in attempts. Try again in 2 minutes.'),
+    ).toBeInTheDocument();
+  });
+
+  it('a 429 without it shows no support line', async () => {
+    renderLogin(throttled({ retryAfterSeconds: 90, scope: 'account' }));
+    fillAndSubmit();
+    await act(async () => undefined);
+
+    expect(screen.queryByText(/Can't sign in on any device/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /@/ })).not.toBeInTheDocument();
+  });
+
+  it('a 429 whose supportContact is not a string shows no support line', async () => {
+    renderLogin(throttled({ retryAfterSeconds: 90, scope: 'account', supportContact: 42 }));
+    fillAndSubmit();
+    await act(async () => undefined);
+
+    expect(screen.queryByText(/Can't sign in on any device/)).not.toBeInTheDocument();
+  });
+
+  it('another error (a 401) shows no support line even if the details carry a contact', async () => {
+    const login = vi.fn(() =>
+      Promise.reject(
+        new ApiRequestError(
+          {
+            error: {
+              code: 'UNAUTHORIZED',
+              message: 'Invalid email or password',
+              details: { supportContact: CONTACT },
+            },
+          },
+          401,
+        ),
+      ),
+    );
+    renderLogin(login);
+    fillAndSubmit();
+    await act(async () => undefined);
+
+    expect(screen.getByText('Invalid email or password')).toBeInTheDocument();
+    expect(screen.queryByText(/Can't sign in on any device/)).not.toBeInTheDocument();
+  });
+
+  it('always links "Have a sign-in code?" to /sign-in-code', () => {
+    renderLogin(vi.fn());
+    expect(screen.getByRole('link', { name: 'Have a sign-in code?' })).toHaveAttribute(
+      'href',
+      '/sign-in-code',
+    );
+  });
+
+  it('prefills the email from location.state', () => {
+    renderLogin(vi.fn(), { email: 'b@x.com', notice: 'Code accepted.' });
+    expect(screen.getByLabelText('Email')).toHaveValue('b@x.com');
+  });
+});
+
 describe('Login reset link and notice', () => {
   function renderLogin(state?: unknown) {
     const auth = {

@@ -6,7 +6,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { useAdminUser, useSetUserRole } from '../../hooks/admin/useAdminUsers';
 import { useAuth } from '../../hooks/useAuth';
-import { ApiRequestError } from '../../services/api';
+import { api, ApiRequestError } from '../../services/api';
 import styles from './AdminUserDetail.module.css';
 
 function formatDate(value: string): string {
@@ -17,6 +17,110 @@ function formatDate(value: string): string {
     hour: 'numeric',
     minute: '2-digit',
   }).format(new Date(value));
+}
+
+/** The origin of an absolute link, or null: a relative or malformed one must not crash the page. */
+function linkOrigin(link: string): string | null {
+  try {
+    return new URL(link).origin;
+  } catch {
+    return null;
+  }
+}
+
+interface CreatedLink {
+  link: string;
+  accountEmail: string;
+  expiresAt: string;
+}
+
+/**
+ * A 24 h sign-in link for a locked-out user (architecture/design-login-throttling.md, R4.14.6). The
+ * link is held in this component's state only: shown once, never cached, gone when the page is left.
+ * It doesn't sign anyone in; it lets one browser use the account's own sign-in budget.
+ */
+function SignInLinkSection({ userId }: { userId: string }) {
+  const [created, setCreated] = useState<CreatedLink | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function create() {
+    if (isCreating) return;
+    setError(null);
+    setCreated(null);
+    setCopied(false);
+    setIsCreating(true);
+    try {
+      const result = await api.post<Partial<CreatedLink>>(
+        `/admin/users/${userId}/device-enrolment`,
+      );
+      if (
+        typeof result?.link !== 'string' ||
+        typeof result.accountEmail !== 'string' ||
+        typeof result.expiresAt !== 'string'
+      ) {
+        throw new Error('Unexpected response');
+      }
+      setCreated({
+        link: result.link,
+        accountEmail: result.accountEmail,
+        expiresAt: result.expiresAt,
+      });
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : "Couldn't create a sign-in link.");
+    } finally {
+      setIsCreating(false);
+    }
+  }
+
+  async function copy(link: string) {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      // The field is selectable, so the link can still be copied by hand.
+    }
+  }
+
+  return (
+    <section className={styles.section}>
+      <h2 className={styles.sectionTitle}>Sign-in link</h2>
+      <p className={styles.muted}>
+        For a user who is locked out on every device. The link lasts 24 hours.
+      </p>
+      <div>
+        <button type="button" className={styles.roleButton} onClick={create} disabled={isCreating}>
+          {isCreating ? 'Creating...' : 'Create sign-in link'}
+        </button>
+      </div>
+      {error && <p className={styles.error}>{error}</p>}
+      {created && (
+        <div className={styles.linkBox}>
+          <label htmlFor="sign-in-link">Sign-in link</label>
+          <div className={styles.linkRow}>
+            <input id="sign-in-link" type="text" readOnly value={created.link} />
+            <button type="button" className={styles.roleButton} onClick={() => copy(created.link)}>
+              Copy
+            </button>
+          </div>
+          {copied && <p role="status">Copied.</p>}
+          <p className={styles.muted}>Expires {formatDate(created.expiresAt)}.</p>
+          <p className={styles.warning}>
+            Send this link only to {created.accountEmail}, the account&apos;s registered address,
+            never to an address given in the request.
+          </p>
+          {linkOrigin(created.link) && (
+            <p className={styles.muted}>
+              This link doesn&apos;t sign you in. You&apos;ll still enter your password. Only open
+              it if you asked The Drop for help, and check that the address is{' '}
+              {linkOrigin(created.link)}.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function AdminUserDetail() {
@@ -146,6 +250,9 @@ export default function AdminUserDetail() {
             .join(', ') || 'None'}
         </p>
       </section>
+
+      {/* Cosmetic only: the server refuses admin accounts and accounts without a password. */}
+      {user.authMethods.password && user.role !== 'ADMIN' && <SignInLinkSection userId={user.id} />}
 
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>Submissions</h2>

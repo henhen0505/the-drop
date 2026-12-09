@@ -112,6 +112,7 @@ vi.mock('../../src/modules/admin/admin-user.service', () => ({
   listAdminUsers: vi.fn(),
   getAdminUser: vi.fn(),
   updateUserRole: vi.fn(),
+  createSignInLink: vi.fn(),
 }));
 
 vi.mock('../../src/modules/users/current-role', () => ({ getCurrentRole: vi.fn() }));
@@ -120,7 +121,14 @@ import { createApp } from '../../src/app';
 import * as currentRole from '../../src/modules/users/current-role';
 import * as authService from '../../src/modules/auth/auth.service';
 import * as adminUserService from '../../src/modules/admin/admin-user.service';
-import { ConflictError, ForbiddenError, NotFoundError } from '../../src/utils/errors';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  NotImplementedError,
+  RateLimitedError,
+  ServiceUnavailableError,
+} from '../../src/utils/errors';
 
 const app = createApp();
 const AUTH_HEADER = 'Bearer valid-token';
@@ -164,9 +172,10 @@ const ROUTES = [
   { method: 'get', path: '/api/v1/admin/users' },
   { method: 'get', path: `/api/v1/admin/users/${USER_ID}` },
   { method: 'put', path: `/api/v1/admin/users/${USER_ID}/role` },
+  { method: 'post', path: `/api/v1/admin/users/${USER_ID}/device-enrolment` },
 ] as const;
 
-function call(method: 'get' | 'put', path: string) {
+function call(method: 'get' | 'put' | 'post', path: string) {
   const req = supertest(app)[method](path).set('Authorization', AUTH_HEADER);
   return method === 'put' ? req.send({ role: 'PROMOTER' }) : req;
 }
@@ -175,6 +184,7 @@ function expectNoServiceCall(): void {
   expect(adminUserService.listAdminUsers).not.toHaveBeenCalled();
   expect(adminUserService.getAdminUser).not.toHaveBeenCalled();
   expect(adminUserService.updateUserRole).not.toHaveBeenCalled();
+  expect(adminUserService.createSignInLink).not.toHaveBeenCalled();
 }
 
 describe('guards on every /admin/users route', () => {
@@ -350,5 +360,71 @@ describe('PUT /api/v1/admin/users/:id/role', () => {
     const conflict = await put({ role: 'USER' });
     expect(conflict.status).toBe(409);
     expect(conflict.body.error.code).toBe('CONFLICT');
+  });
+});
+
+describe('EH4: POST /api/v1/admin/users/:id/device-enrolment', () => {
+  const LINK = {
+    link: 'https://app.example/sign-in-code#code=ABCDEFGHJK',
+    accountEmail: 'alex@example.com',
+    expiresAt: new Date('2026-12-09T21:00:00Z'),
+  };
+  const post = (id = USER_ID, body: object = {}) =>
+    supertest(app)
+      .post(`/api/v1/admin/users/${id}/device-enrolment`)
+      .set('Authorization', AUTH_HEADER)
+      .send(body);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    actingAs('ADMIN');
+  });
+
+  it('returns 201 with the link, the account email and the expiry', async () => {
+    vi.mocked(adminUserService.createSignInLink).mockResolvedValue(LINK);
+
+    const res = await post();
+
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({
+      data: {
+        link: LINK.link,
+        accountEmail: LINK.accountEmail,
+        expiresAt: LINK.expiresAt.toISOString(),
+      },
+    });
+    // The code is in the fragment of the link, and nowhere else in the response.
+    expect(new URL(res.body.data.link).search).toBe('');
+  });
+
+  it('takes the actor from the token, never from the body', async () => {
+    vi.mocked(adminUserService.createSignInLink).mockResolvedValue(LINK);
+
+    await post(USER_ID, { adminId: 'someone-else', actorId: 'someone-else' });
+
+    expect(adminUserService.createSignInLink).toHaveBeenCalledWith(ADMIN_ID, USER_ID);
+  });
+
+  it('400s on a bad id, and never reaches the service', async () => {
+    expect((await post('nope')).status).toBe(400);
+    expect(adminUserService.createSignInLink).not.toHaveBeenCalled();
+  });
+
+  it('maps service errors: 403 for an ADMIN target (self included), 404, 409, 429, 501 and 503', async () => {
+    vi.mocked(adminUserService.createSignInLink)
+      .mockRejectedValueOnce(
+        new ForbiddenError('Sign-in links are not available for admin accounts'),
+      )
+      .mockRejectedValueOnce(new NotFoundError('User not found'))
+      .mockRejectedValueOnce(new ConflictError('google only'))
+      .mockRejectedValueOnce(new RateLimitedError('budget spent'))
+      .mockRejectedValueOnce(new NotImplementedError('Sign-in links need FRONTEND_URL'))
+      .mockRejectedValueOnce(new ServiceUnavailableError());
+
+    const statuses = [];
+    for (const id of [ADMIN_ID, USER_ID, USER_ID, USER_ID, USER_ID, USER_ID]) {
+      statuses.push((await post(id)).status);
+    }
+    expect(statuses).toEqual([403, 404, 409, 429, 501, 503]);
   });
 });

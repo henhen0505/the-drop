@@ -33,6 +33,7 @@ import PromoterApply from './pages/PromoterApply';
 import Register from './pages/Register';
 import ResetPassword from './pages/ResetPassword';
 import SearchResults from './pages/SearchResults';
+import SignInCode from './pages/SignInCode';
 import SubmitEvent from './pages/SubmitEvent';
 import VenueProfile from './pages/VenueProfile';
 import Welcome from './pages/Welcome';
@@ -44,6 +45,7 @@ function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/sign-in-code" element={<SignInCode />} />
       <Route path="/" element={<PageLayout />}>
         <Route index element={<Home />} />
         <Route path="events" element={<EventDiscovery />} />
