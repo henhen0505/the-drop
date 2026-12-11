@@ -6,8 +6,10 @@ application code at that commit. If the infra code changes, re-verify.
 
 ## 1. Prerequisites
 
-**AWS account.** Free-tier eligible for the resources this stack creates
-(t3.micro EB instance, db.t3.micro RDS, S3, CloudFront, SQS, EventBridge).
+**AWS account.** Henry's personal account. Not the PathPulse account: its
+SCP denies EC2 in us-east-1. Free-tier eligible for the resources this stack
+creates (t3.micro EB instance, db.t3.micro RDS, S3, CloudFront, SQS,
+EventBridge).
 
 **AWS CLI v2.** Install from https://aws.amazon.com/cli/ and configure a
 profile with admin-level access (needed for CDK bootstrap and deploy):
@@ -17,7 +19,9 @@ aws configure --profile the-drop
 # Access key, secret key, region, output format
 ```
 
-**Region: us-east-1.** The deploy workflow hardcodes `us-east-1`
+**Region: us-east-1.** A custom domain on CloudFront needs its ACM
+certificate in us-east-1, so this keeps everything in one region. The deploy
+workflow hardcodes `us-east-1`
 (`.github/workflows/deploy.yml:54`). No CDK code bakes in a region
 (`infra/cdk/bin/cdk.ts:12-16`), but you must set it in your environment so
 CDK and CloudFormation target the same region as the workflow:
@@ -753,8 +757,14 @@ aws elasticbeanstalk describe-application-versions \
 
 ### CDK destroy
 
+The prod stack has termination protection (`the-drop-stack.ts`), so
+`cdk destroy` fails until you turn it off. The next `cdk deploy` turns it
+back on.
+
 ```bash
 cd infra/cdk
+aws cloudformation update-termination-protection \
+  --no-enable-termination-protection --stack-name TheDropStack-prod
 cdk destroy TheDropStack-prod --context env=prod
 ```
 

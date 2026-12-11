@@ -20,7 +20,8 @@ export interface TheDropStackProps extends StackProps {
  */
 export class TheDropStack extends Stack {
   constructor(scope: Construct, id: string, props: TheDropStackProps) {
-    super(scope, id, props);
+    // Prod can't be deleted by an accidental `cdk destroy`; DEPLOY.md §7 turns it off first.
+    super(scope, id, { ...props, terminationProtection: props.envName === 'prod' });
 
     const { envName } = props;
 

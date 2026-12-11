@@ -1,4 +1,4 @@
-import { App } from 'aws-cdk-lib';
+import { App, type StackProps } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import type { CfnSecurityGroup } from 'aws-cdk-lib/aws-ec2';
 import { describe, expect, it } from 'vitest';
@@ -237,5 +237,17 @@ describe('proxy hops and distribution', () => {
 
   it('C13: prod distribution is deleted before the EB environment', () => {
     expect(distributions(prod)[0]!.DependsOn).toContain(environmentId(prod));
+  });
+});
+
+describe('stack protection', () => {
+  it('C14: prod has termination protection, even if a caller turns it off; dev does not', () => {
+    const terminationProtection = (envName: 'dev' | 'prod', props: StackProps = {}) =>
+      new TheDropStack(new App(), `TheDropStack-${envName}`, { ...props, envName })
+        .terminationProtection;
+
+    expect(terminationProtection('prod')).toBe(true);
+    expect(terminationProtection('prod', { terminationProtection: false })).toBe(true);
+    expect(terminationProtection('dev')).toBe(false);
   });
 });
