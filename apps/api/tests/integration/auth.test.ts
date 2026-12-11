@@ -1003,7 +1003,14 @@ describe('H3 under a production config: both cookies are Secure (W1c)', () => {
       process.env.FRONTEND_URL = 'https://app.example';
       process.env.LOGIN_THROTTLE_SECRET = 'production-throttle-secret-32-chars!!';
       process.env.SUPPORT_CONTACT = 'support@fixture.example';
+      process.env.TRUST_PROXY_HOPS = '1';
       vi.resetModules();
+      // A deployed config needs a hop count, but these requests are not about the proxy chain and
+      // carry no X-Forwarded-For, which the chain guard would refuse.
+      const prodConfig = (await import('../../src/config/index')).config.proxy as {
+        trustHops: number;
+      };
+      prodConfig.trustHops = 0;
       const prodApp = (await import('../../src/app')).createApp();
       const prodService = await import('../../src/modules/auth/auth.service');
       const result = {

@@ -1,9 +1,20 @@
 import { Construct } from 'constructs';
+import { Aws, CfnMapping } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
 export interface NetworkConstructProps {
   envName: string;
+  /** True when a CloudFront distribution fronts the API: only its origin-facing ranges may reach port 80. */
+  cloudFrontOnly: boolean;
 }
+
+// com.amazonaws.global.cloudfront.origin-facing, one ID per region (research-bfd2-aws-facts, U2).
+// The IDs are unverified against a live account: confirm with DEPLOY.md 5a. A region missing here
+// fails the deploy on purpose rather than falling back to an open group.
+const CLOUDFRONT_ORIGIN_PREFIX_LISTS: Record<string, { prefixListId: string }> = {
+  'us-east-1': { prefixListId: 'pl-3b927c52' },
+  'us-east-2': { prefixListId: 'pl-b6a144df' },
+};
 
 /**
  * VPC with 2 AZs, public + private-isolated subnets, and NO NAT Gateway
@@ -40,19 +51,27 @@ export class NetworkConstruct extends Construct {
 
     this.apiSecurityGroup = new ec2.SecurityGroup(this, 'ApiSecurityGroup', {
       vpc: this.vpc,
-      description: 'Elastic Beanstalk API instance -- inbound HTTP/HTTPS from anywhere',
+      description: props.cloudFrontOnly
+        ? 'Elastic Beanstalk API instance -- inbound HTTP from CloudFront origin-facing ranges only'
+        : 'Elastic Beanstalk API instance -- inbound HTTP from anywhere (no CloudFront in this env)',
       allowAllOutbound: true,
     });
-    this.apiSecurityGroup.addIngressRule(
-      ec2.Peer.anyIpv4(),
-      ec2.Port.tcp(80),
-      'HTTP from anywhere',
-    );
-    this.apiSecurityGroup.addIngressRule(
-      ec2.Peer.anyIpv4(),
-      ec2.Port.tcp(443),
-      'HTTPS from anywhere',
-    );
+    if (props.cloudFrontOnly) {
+      const prefixLists = new CfnMapping(this, 'CloudFrontPrefixLists', {
+        mapping: CLOUDFRONT_ORIGIN_PREFIX_LISTS,
+      });
+      this.apiSecurityGroup.addIngressRule(
+        ec2.Peer.prefixList(prefixLists.findInMap(Aws.REGION, 'prefixListId')),
+        ec2.Port.tcp(80),
+        'HTTP from CloudFront origin-facing ranges',
+      );
+    } else {
+      this.apiSecurityGroup.addIngressRule(
+        ec2.Peer.anyIpv4(),
+        ec2.Port.tcp(80),
+        'HTTP from anywhere',
+      );
+    }
 
     this.databaseSecurityGroup = new ec2.SecurityGroup(this, 'DatabaseSecurityGroup', {
       vpc: this.vpc,

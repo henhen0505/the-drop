@@ -24,7 +24,14 @@ export class TheDropStack extends Stack {
 
     const { envName } = props;
 
-    const network = new NetworkConstruct(this, 'Network', { envName });
+    // Prod is the only environment with a distribution (cdk-stack.md's environment table). One flag
+    // drives the origin lockdown, the proxy hop count and the distribution so they can't disagree.
+    const behindCloudFront = envName === 'prod';
+
+    const network = new NetworkConstruct(this, 'Network', {
+      envName,
+      cloudFrontOnly: behindCloudFront,
+    });
 
     const secrets = new SecretsConstruct(this, 'Secrets', { envName });
 
@@ -44,12 +51,15 @@ export class TheDropStack extends Stack {
       database: database.instance,
       secrets,
       jobQueue: jobs.queue,
+      trustProxyHops: behindCloudFront ? 2 : 1,
     });
 
     new FrontendConstruct(this, 'Frontend', {
       envName,
       apiEnvironment: api.environment,
+      apiOriginDomain: api.originDomain,
       secrets,
+      createDistribution: behindCloudFront,
     });
 
     new DeployArtifactsConstruct(this, 'DeployArtifacts', { envName });

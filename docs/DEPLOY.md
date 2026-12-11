@@ -62,7 +62,7 @@ CloudFormation cannot create SecureString parameter _values_
 (`infra/cdk/lib/constructs/secrets.ts:11-18`), so you must pre-create them
 by hand.
 
-### 2a. Required SecureString parameters
+### 2a. Required parameters
 
 These must exist before `cdk deploy` (the stack references `db-password` at
 deploy time via a CloudFormation dynamic reference) and before the first app
@@ -71,7 +71,7 @@ boot (the app validates all required env vars at startup).
 | SSM name                     | Type         | Becomes env var | Where it is read                                                                                                                         |
 | ---------------------------- | ------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `/the-drop/prod/db-password` | SecureString | `DB_PASSWORD`   | `secrets.ts:37-39` (constructs `DATABASE_URL`); also `database.ts:37-39` (`rds.Credentials.fromPassword` resolves it at CFN deploy time) |
-| `/the-drop/prod/jwt-secret`  | SecureString | `JWT_SECRET`    | `secrets.ts:28-29` -> `config/index.ts:24` (must be >= 32 chars)                                                                         |
+| `/the-drop/prod/jwt-secret`  | SecureString | `JWT_SECRET`    | `secrets.ts:28-29` -> `config/index.ts:25` (must be >= 32 chars)                                                                         |
 
 ```bash
 # Generate a strong DB password (no special chars that break connection strings)
@@ -87,19 +87,43 @@ aws ssm put-parameter \
   --value "REPLACE_WITH_AT_LEAST_32_CHAR_SECRET"
 ```
 
+**Origin secret (prod only).** CloudFront sends this value in an `X-Origin-Verify`
+header on every `/api/*` request, and the API returns 403 for any other
+`/api/*` request except health. The prefix-list security group admits every
+CloudFront customer's edge servers, so this header is what ties a request to
+_our_ distribution.
+
+| SSM name                       | Type       | Becomes env var | Where it is read                                                                                 |
+| ------------------------------ | ---------- | --------------- | ------------------------------------------------------------------------------------------------ |
+| `/the-drop/prod/origin-secret` | **String** | `ORIGIN_SECRET` | `frontend.ts` (template parameter, header value); the API reads it at boot like the others above |
+
+It must be a **String**, not a SecureString: CloudFront can't take an
+`ssm-secure` reference, and the value is visible in the distribution config
+anyway. Create it before `cdk deploy`, because CloudFormation resolves it as a
+template parameter and the deploy fails without it. Generate a fresh value, and
+never reuse another secret (the API refuses to boot if it equals `JWT_SECRET` or
+a login-throttle secret):
+
+```bash
+aws ssm put-parameter \
+  --name "/the-drop/prod/origin-secret" \
+  --type String \
+  --value "$(openssl rand -hex 32)"
+```
+
 ### 2b. Optional SecureString parameters
 
 These correspond to optional fields in the env schema
-(`config/index.ts:26-30`). The app boots without them, but the features
+(`config/index.ts:46-50`). The app boots without them, but the features
 that use them will be disabled.
 
 | SSM name                               | Type         | Becomes env var         | Where it is read     |
 | -------------------------------------- | ------------ | ----------------------- | -------------------- |
-| `/the-drop/prod/google-client-id`      | SecureString | `GOOGLE_CLIENT_ID`      | `config/index.ts:26` |
-| `/the-drop/prod/spotify-client-id`     | SecureString | `SPOTIFY_CLIENT_ID`     | `config/index.ts:27` |
-| `/the-drop/prod/spotify-client-secret` | SecureString | `SPOTIFY_CLIENT_SECRET` | `config/index.ts:28` |
-| `/the-drop/prod/lastfm-api-key`        | SecureString | `LASTFM_API_KEY`        | `config/index.ts:29` |
-| `/the-drop/prod/ticketmaster-api-key`  | SecureString | `TICKETMASTER_API_KEY`  | `config/index.ts:30` |
+| `/the-drop/prod/google-client-id`      | SecureString | `GOOGLE_CLIENT_ID`      | `config/index.ts:46` |
+| `/the-drop/prod/spotify-client-id`     | SecureString | `SPOTIFY_CLIENT_ID`     | `config/index.ts:47` |
+| `/the-drop/prod/spotify-client-secret` | SecureString | `SPOTIFY_CLIENT_SECRET` | `config/index.ts:48` |
+| `/the-drop/prod/lastfm-api-key`        | SecureString | `LASTFM_API_KEY`        | `config/index.ts:49` |
+| `/the-drop/prod/ticketmaster-api-key`  | SecureString | `TICKETMASTER_API_KEY`  | `config/index.ts:50` |
 
 ```bash
 # Only create the ones you have keys for. Example:
@@ -117,6 +141,11 @@ environment (dev and prod stacks) runs `NODE_ENV=production`
 (`infra/cdk/lib/constructs/api.ts`), and the API also refuses to boot with
 `SSM_PARAM_PREFIX` under any other `NODE_ENV`.
 
+Never create a `trust-proxy-hops` parameter. It would become `TRUST_PROXY_HOPS`,
+and `loadSecretsFromSsm` would overwrite the value the CDK sets as an EB option
+(`infra/cdk/lib/constructs/api.ts`). The hop count is an infra fact: 2 in prod
+(CloudFront and nginx), 1 in dev (nginx only).
+
 Before any dev-stack deploy, create the `/the-drop/dev/frontend-url` String
 parameter by hand (no IaC creates it: `frontend.ts` returns before creating it
 for dev). Without it the API refuses to boot, because `FRONTEND_URL` is required
@@ -128,7 +157,7 @@ keep it over http. The dev stack is effectively API-only until it has TLS.
 
 | SSM name                      | Type   | Created by                                                              |
 | ----------------------------- | ------ | ----------------------------------------------------------------------- |
-| `/the-drop/prod/frontend-url` | String | CDK (`frontend.ts:73-76`). Value is the CloudFront distribution domain. |
+| `/the-drop/prod/frontend-url` | String | CDK (`frontend.ts:88-91`). Value is the CloudFront distribution domain. |
 
 If you pre-create this parameter, `cdk deploy` will fail with a
 "parameter already exists" error from CloudFormation.
@@ -248,6 +277,42 @@ whatever the policy says.
 
 ### 5a. Deploy the CDK stack
 
+Before `cdk deploy`, check these (all read-only except the parameter you create
+in section 2a):
+
+1. **Region.** The API security group admits only the CloudFront origin-facing
+   prefix list, and the stack carries a region-to-ID mapping for it
+   (`vpc.ts`, currently `us-east-1` and `us-east-2`). In any other region the
+   deploy fails on purpose rather than opening the group. Confirm the ID and
+   the list's size in your deploy region:
+
+   ```bash
+   aws ec2 describe-managed-prefix-lists \
+     --region REGION \
+     --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+     --query "PrefixLists[].{Id:PrefixListId,MaxEntries:MaxEntries}"
+   ```
+
+   The `Id` must match the mapping. The list counts as `MaxEntries` rules
+   against the security group's inbound rule quota (default 60), and the
+   group holds one rule on port 80, so the default quota is enough. If
+   `MaxEntries` is larger than the quota, request an increase before deploying.
+
+2. **Origin hostname.** CloudFront refuses an IP address as an origin, so the
+   API environment sets a CNAME prefix (`the-drop-api-prod`, in `api.ts`) and
+   the origin is `the-drop-api-prod.REGION.elasticbeanstalk.com`. Check the
+   name is free:
+
+   ```bash
+   aws elasticbeanstalk check-dns-availability --cname-prefix the-drop-api-prod
+   # Expected: "Available": true
+   ```
+
+   Changing the CNAME prefix later means replacing the EB environment. Never
+   do that out of band: see the teardown order in section 7.
+
+3. **`/the-drop/prod/origin-secret`** exists (section 2a).
+
 From the repo root:
 
 ```bash
@@ -259,11 +324,13 @@ This creates:
 
 - VPC with public and private-isolated subnets (`vpc.ts`)
 - RDS PostgreSQL in private-isolated subnets (`database.ts`)
-- Elastic Beanstalk application and environment (`api.ts`)
+- Elastic Beanstalk application and environment, with the API security group
+  attached and EB's default instance group disabled (`api.ts`)
 - SQS queue + DLQ + EventBridge rules (`jobs.ts`)
-- S3 frontend bucket + CloudFront distribution (`frontend.ts`)
+- S3 frontend bucket + CloudFront distribution, with the `/api/*` origin on the
+  EB CNAME and the `X-Origin-Verify` header (`frontend.ts`)
 - S3 deploy-artifacts bucket (`deploy-artifacts.ts`)
-- SSM String parameter `/the-drop/prod/frontend-url` (`frontend.ts:73-76`)
+- SSM String parameter `/the-drop/prod/frontend-url` (`frontend.ts:88-91`)
 
 Note the CloudFront distribution ID from the CDK outputs (or from the AWS
 console). You need it for the `CLOUDFRONT_DIST_ID` GitHub secret in step 4.
@@ -287,8 +354,8 @@ manually, and the database is not reachable from outside the VPC.
 
 RDS is in private-isolated subnets (`database.ts:35`,
 `publiclyAccessible: false` at `database.ts:45`). Only the API security
-group can reach it on port 5432 (`vpc.ts:62-66`). There is no NAT gateway
-(`vpc.ts:9-10`), no bastion host, and no VPN.
+group can reach it on port 5432 (`vpc.ts:81-85`). There is no NAT gateway
+(`vpc.ts:20-21`), no bastion host, and no VPN.
 
 **Options to run migrations against the production database:**
 
@@ -318,7 +385,7 @@ group can reach it on port 5432 (`vpc.ts:62-66`). There is no NAT gateway
 3. **AWS Systems Manager Session Manager.** Connect to the instance without
    opening port 22. Requires the SSM agent (installed by default on Amazon
    Linux 2023) and `AmazonSSMManagedInstanceCore` policy on the instance
-   role. The instance role created in `api.ts:41-47` does not include this
+   role. The instance role created in `api.ts:48-54` does not include this
    policy, so you would need to add it temporarily.
 
 4. **Add a migration step to the deploy workflow.** This is the proper
@@ -397,13 +464,13 @@ The first deploy will:
 EB will pull the Docker image, build it from the Dockerfile
 (`apps/api/Dockerfile`), and start the container. On boot, the app:
 
-1. Reads `SSM_PARAM_PREFIX=/the-drop/prod` (set by `api.ts:170-172`)
+1. Reads `SSM_PARAM_PREFIX=/the-drop/prod` (set by `api.ts:196-200`)
 2. Calls `loadSecretsFromSsm` which fetches all params under that prefix
    (`secrets.ts:17-34`)
 3. Constructs `DATABASE_URL` from `DB_HOST`, `DB_PORT`, `DB_NAME`,
-   `DB_USER` (EB env vars from `api.ts:136-155`) + `DB_PASSWORD` (from SSM)
+   `DB_USER` (EB env vars from `api.ts:161-180`) + `DB_PASSWORD` (from SSM)
    (`secrets.ts:37-39`)
-4. Validates the full env schema (`config/index.ts:10-48`)
+4. Validates the full env schema (`config/index.ts:17-178`)
 5. Starts the Express server on port 3000 (`server.ts:22`)
 6. Starts the SQS poller if `SQS_QUEUE_URL` is set (`server.ts:27-29`)
 
@@ -414,36 +481,148 @@ invalidate the CloudFront cache after frontend deploys (`deploy.yml:134-138`).
 
 ### 5e. Smoke checks
 
-After the first deploy completes:
+After the first deploy completes, run these in order. **The site stays
+unannounced until all of them pass.** If a step fails, stop and keep the output;
+don't widen the security group or change the hop count to make it pass.
+
+In prod the chain is viewer -> CloudFront -> nginx on the instance -> the
+container, and the API trusts two proxy hops (`TRUST_PROXY_HOPS=2`). Steps 1-3
+confirm that chain is what the API assumes.
 
 ```bash
-# Health check (via CloudFront)
-curl https://CLOUDFRONT_DOMAIN/api/v1/health
+CF=CLOUDFRONT_DOMAIN   # distribution domain from step 5a
+EB_CNAME=the-drop-api-prod.REGION.elasticbeanstalk.com
+```
+
+**0. Your own IPv4.**
+
+```bash
+curl -4 -s https://checkip.amazonaws.com
+```
+
+**1. A clean request through CloudFront returns 200.**
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://$CF/api/v1/genres
+# Expected: 200
+```
+
+This is a non-health route on purpose: health is exempt from the origin-secret
+check and the proxy-chain guard, so it can't catch either. A 403 means the
+`X-Origin-Verify` value CloudFront sends doesn't match `ORIGIN_SECRET` in the
+app (see 6f). A 5xx with `proxy_chain_short` in the logs means the chain is
+shorter than the hop count (nginx isn't appending): stop there.
+
+Also check the rest:
+
+```bash
+curl https://$CF/api/v1/health
 # Expected: {"status":"ok"}
 
-# Health check (direct to EB, to isolate issues)
-curl http://EB_ENDPOINT/api/v1/health
-# Expected: {"status":"ok"}
-
-# Frontend (should serve index.html)
-curl -I https://CLOUDFRONT_DOMAIN/
+curl -I https://$CF/
 # Expected: 200, Content-Type: text/html
 
-# Check EB environment health
 aws elasticbeanstalk describe-environment-health \
   --environment-name the-drop-api-prod \
   --attribute-names All
 ```
 
-Replace `CLOUDFRONT_DOMAIN` with the distribution domain from step 5a and
-`EB_ENDPOINT` with the EB environment URL (visible in the AWS console or
-`aws elasticbeanstalk describe-environments --environment-names the-drop-api-prod`).
+If EB health turns Red or Severe because it can't confirm port 80 is open (the
+instance group allows port 80 only from the prefix list), stop there. Don't
+open the group.
+
+**2. A forged `X-Forwarded-For` is ignored.**
+
+The API writes one `proxy_chain` log line per process, on the first request
+that carries `X-Forwarded-For`. Step 1 used it up, so restart the app server
+first, wait for the environment to be healthy again, then send the request
+immediately, before any other traffic:
+
+```bash
+aws elasticbeanstalk restart-app-server --environment-name the-drop-api-prod
+
+curl -s -H 'X-Forwarded-For: 203.0.113.7' https://$CF/api/v1/genres
+```
+
+Fetch the logs and find the `proxy_chain` line:
+
+```bash
+aws elasticbeanstalk request-environment-info --environment-name the-drop-api-prod --info-type tail
+# wait a few seconds, then:
+aws elasticbeanstalk retrieve-environment-info --environment-name the-drop-api-prod --info-type tail
+# open the returned URL
+```
+
+In that line:
+
+- `ip` equals your IPv4 from step 0;
+- `xff` has 3 entries: `203.0.113.7, <your IP>, <edge IP>`;
+- the second entry from the right is your IP, and the rightmost is not.
+
+If the line shows a different request (someone else's request came first),
+restart the app server and repeat.
+
+**3. Two `X-Forwarded-For` headers.** Every request line logs the raw header, so
+check that the joined value still ends `<your IP>, <edge IP>`:
+
+```bash
+curl -s -H 'X-Forwarded-For: 203.0.113.7' -H 'X-Forwarded-For: 203.0.113.8' https://$CF/api/v1/genres
+```
+
+**4. Security group and instance.**
+
+The direct request below must **time out** (the one check in this document that
+is meant to fail to connect):
+
+```bash
+curl --max-time 10 http://$EB_CNAME/api/v1/health
+# Expected: times out (curl exit code 28). Any response means the lockdown failed.
+```
+
+The instance has exactly one security group, the API group:
+
+```bash
+aws ec2 describe-instances \
+  --filters "Name=tag:elasticbeanstalk:environment-name,Values=the-drop-api-prod" \
+            "Name=instance-state-name,Values=running" \
+  --query "Reservations[].Instances[].SecurityGroups[].GroupId"
+# Expected: one ID
+
+aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values=SG_ID \
+  --query "SecurityGroupRules[?IsEgress==\`false\`]"
+# Expected: one rule: tcp 80 from the CloudFront prefix list
+```
+
+**5. The origin is our own environment.**
+
+```bash
+aws elasticbeanstalk describe-environments --environment-names the-drop-api-prod \
+  --query 'Environments[0].CNAME'
+
+aws cloudfront get-distribution-config --id CLOUDFRONT_DIST_ID \
+  --query "DistributionConfig.Origins.Items[?CustomOriginConfig].DomainName"
+
+nslookup $EB_CNAME
+```
+
+The first two must be the same name, and `nslookup` must return the instance's
+public IP (`aws ec2 describe-instances` shows it). If the CNAME differs, the
+distribution is pointing at a hostname we don't own: disable the distribution
+at once.
+
+Replace `CLOUDFRONT_DOMAIN` with the distribution domain from step 5a,
+`REGION` with the deploy region, `SG_ID` with the ID from the first command, and
+`CLOUDFRONT_DIST_ID` with the distribution ID.
+
+Rerun step 1 after every EB platform update, and rerun steps 1-5 after HTTPS is
+added to the instance (its nginx server block must append `X-Forwarded-For`).
 
 ## 6. Known Risks
 
 ### 6a. EB solution stack retirement
 
-`infra/cdk/lib/constructs/api.ts:74` hardcodes:
+`infra/cdk/lib/constructs/api.ts:82` hardcodes:
 
 ```
 64bit Amazon Linux 2023 v4.13.9 running Docker
@@ -462,39 +641,28 @@ aws elasticbeanstalk list-available-solution-stacks \
   --output table
 ```
 
-If `v4.13.9` is not listed, replace the string in `api.ts:74` with the
+If `v4.13.9` is not listed, replace the string in `api.ts:82` with the
 newest listed version before deploying.
 
-### 6b. CloudFront-to-EB traffic is unencrypted and bypassable
+### 6b. CloudFront-to-EB traffic is unencrypted
 
-**Unencrypted transit:** `frontend.ts:49` sets `HTTP_ONLY` protocol policy
-for the EB origin. Traffic from CloudFront edge servers to the EB instance
-travels over the public internet unencrypted. This means request/response
-bodies (including auth tokens in headers) are visible to anyone on the
-network path between the CloudFront edge and the EC2 instance.
+**Unencrypted transit (open).** `frontend.ts` sets the `HTTP_ONLY` protocol
+policy for the EB origin. Traffic from CloudFront edge servers to the EB
+instance travels over the public internet unencrypted. Request and response
+bodies, including auth tokens in headers and the `X-Origin-Verify` value, are
+visible to anyone on the network path between the CloudFront edge and the EC2
+instance. This is owned by BFD-5 (T0): put an ACM certificate on the instance
+(or a load balancer with a TLS listener), change the CloudFront origin to
+`HTTPS_ONLY`, and swap the one security group rule from port 80 to 443.
 
-**Direct EB access:** The API security group (`vpc.ts:46-50`) allows
-inbound HTTP from `0.0.0.0/0`, and the EB instance has a public IP
-(`api.ts:98-99`, `AssociatePublicIpAddress: true`). Anyone who discovers
-the EB endpoint URL can hit the API directly, bypassing CloudFront entirely
-(and any future WAF, rate limiting, or geo-restrictions you add there).
-
-**Usual remedies** (your call which to pursue):
-
-- **Add HTTPS to EB.** Put an ACM certificate on the instance (or add a
-  load balancer with a TLS listener). Change the CloudFront origin to
-  `HTTPS_ONLY`. This fixes unencrypted transit but not direct access.
-
-- **Restrict the API security group.** Replace the `0.0.0.0/0` ingress
-  with the CloudFront managed prefix list
-  (`com.amazonaws.global.cloudfront.origin-facing`). This blocks direct
-  access but traffic is still unencrypted unless you also add HTTPS.
-
-- **Both.** HTTPS on EB + CloudFront prefix list. Fixes both problems.
-
-- **Accept the risk for now.** The app uses JWTs for auth (not session
-  cookies), and the data is event listings, not financial records. The
-  risk is real but may be acceptable for an MVP.
+**Direct access (closed).** The API security group admits only the CloudFront
+origin-facing managed prefix list
+(`com.amazonaws.global.cloudfront.origin-facing`) on port 80, nothing else, and
+it is the only group on the instance (EB's default group is disabled). That
+list covers every CloudFront customer, so the API also rejects `/api/*`
+requests (health excepted) that don't carry the `X-Origin-Verify` secret. Both
+controls are checked in section 5e. Dev has no CloudFront, so its group stays
+open on port 80.
 
 ### 6c. SSM parameter version pinning
 
@@ -533,12 +701,37 @@ needs `iam:CreateServiceLinkedRole` permission. If you are using an admin
 role or the root account, this is not a problem. If you are using a scoped
 IAM user for CDK, make sure it has this permission.
 
+### 6f. Rotating the origin secret
+
+The API reads `ORIGIN_SECRET` at boot and CloudFront takes its copy from the
+same parameter at `cdk deploy`, so a rotation needs a deploy and an app
+restart. There's no window where both values work: expect a few minutes of 403s
+on `/api/*`.
+
+```bash
+aws ssm put-parameter --name "/the-drop/prod/origin-secret" \
+  --type String --overwrite --value "$(openssl rand -hex 32)"
+
+cd infra/cdk
+cdk deploy TheDropStack-prod --context env=prod
+
+# Confirm CloudFront's header value actually changed before restarting the app
+aws cloudfront get-distribution-config --id CLOUDFRONT_DIST_ID \
+  --query "DistributionConfig.Origins.Items[?CustomOriginConfig].CustomHeaders"
+
+aws elasticbeanstalk restart-app-server --environment-name the-drop-api-prod
+```
+
+Compare the header value with the new parameter. If it is still the old value,
+the deploy didn't pick up the change; don't restart the app, or every request
+gets a 403. Then rerun step 1 of section 5e.
+
 ## 7. Rollback and Teardown
 
 ### EB failed deploy rollback
 
 EB checks `/api/v1/health` (`apps/api/.ebextensions/healthcheck.config:5`).
-The environment type is SingleInstance (`api.ts:114`), and EB does not
+The environment type is SingleInstance (`api.ts:133`), and EB does not
 reliably roll back a failed deploy there. A failed deploy can leave the
 environment degraded on the new version, and the workflow's wait step then
 fails the run. Roll back manually:
@@ -569,7 +762,7 @@ cdk destroy TheDropStack-prod --context env=prod
 
 | Resource                             | Removal policy                      | Why                                                                                                   | Manual cleanup                                                                                                             |
 | ------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| S3: `the-drop-frontend-prod`         | RETAIN (`frontend.ts:39`)           | Avoid accidental data loss in prod                                                                    | Versioned (`frontend.ts:38`), so `rb --force` fails with BucketNotEmpty. Delete all versions first (see below)             |
+| S3: `the-drop-frontend-prod`         | RETAIN (`frontend.ts:42`)           | Avoid accidental data loss in prod                                                                    | Versioned (`frontend.ts:41`), so `rb --force` fails with BucketNotEmpty. Delete all versions first (see below)             |
 | S3: `the-drop-deploy-artifacts-prod` | RETAIN (`deploy-artifacts.ts:24`)   | EB re-reads the live version's bundle from here on instance replacement (`deploy-artifacts.ts:25-27`) | Empty and delete: `aws s3 rb s3://the-drop-deploy-artifacts-prod --force`                                                  |
 | RDS: `the-drop-prod`                 | SNAPSHOT (`database.ts:49`)         | CloudFormation takes a final snapshot before deleting the instance. The snapshot persists.            | Delete snapshot: `aws rds delete-db-snapshot --db-snapshot-identifier SNAPSHOT_ID` (or keep it as a backup)                |
 | RDS deletion protection              | Enabled for prod (`database.ts:48`) | Prevents accidental deletion                                                                          | Disable before destroy: `aws rds modify-db-instance --db-instance-identifier the-drop-prod --no-deletion-protection`       |
@@ -599,15 +792,30 @@ A `null` `Objects` value in the JSON means that list is already empty. The
 deploy artifacts bucket (`deploy-artifacts.ts`) does not enable versioning,
 so `aws s3 rb --force` works there.
 
+**Never terminate the EB environment while the distribution still points at
+it.** The API origin is a hostname (`the-drop-api-prod.REGION.elasticbeanstalk.com`).
+Once the environment is gone, another AWS account can claim that name and would
+receive every `/api/*` request, with passwords, tokens and the origin secret.
+`cdk destroy` deletes the distribution first (an explicit
+dependency in `frontend.ts`), but a console or `eb terminate` shortcut doesn't.
+If the environment has already been terminated or replaced out of band:
+
+1. Disable the distribution at once (or remove its `/api/*` origin).
+2. Then rotate the origin secret (section 6f).
+
 **Full teardown order:**
 
-1. Disable RDS deletion protection (see above).
-2. Run `cdk destroy TheDropStack-prod --context env=prod`.
-3. Wait for CloudFormation to finish (RDS snapshot creation can take several
+1. Disable the CloudFront distribution, or remove its `/api/*` origin, before
+   anything touches the EB environment. Disabling takes a few minutes to deploy.
+2. Disable RDS deletion protection (see above).
+3. Run `cdk destroy TheDropStack-prod --context env=prod`. If the environment
+   was ever terminated outside CloudFormation, rotate the origin secret
+   (section 6f) before reusing the parameter.
+4. Wait for CloudFormation to finish (RDS snapshot creation can take several
    minutes).
-4. Delete the two retained S3 buckets.
-5. Delete the RDS snapshot if you don't need it.
-6. Delete the hand-created SSM parameters.
-7. Delete the deploy IAM user: `aws iam delete-user-policy --user-name the-drop-deploy --policy-name TheDropDeployPolicy && aws iam delete-access-key --user-name the-drop-deploy --access-key-id KEY_ID && aws iam delete-user --user-name the-drop-deploy`.
-8. Optionally remove the CDK bootstrap stack: `cdk bootstrap --destroy` (only
+5. Delete the two retained S3 buckets.
+6. Delete the RDS snapshot if you don't need it.
+7. Delete the hand-created SSM parameters (including `origin-secret`).
+8. Delete the deploy IAM user: `aws iam delete-user-policy --user-name the-drop-deploy --policy-name TheDropDeployPolicy && aws iam delete-access-key --user-name the-drop-deploy --access-key-id KEY_ID && aws iam delete-user --user-name the-drop-deploy`.
+9. Optionally remove the CDK bootstrap stack: `cdk bootstrap --destroy` (only
    if no other CDK stacks use it in this account/region).

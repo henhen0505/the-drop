@@ -1,4 +1,5 @@
 import { Construct } from 'constructs';
+import { Stack } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elasticbeanstalk from 'aws-cdk-lib/aws-elasticbeanstalk';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -13,6 +14,8 @@ export interface ApiConstructProps {
   database: rds.DatabaseInstance;
   secrets: SecretsConstruct;
   jobQueue: sqs.Queue;
+  /** Proxies between the client and the container: 2 behind CloudFront + nginx, 1 behind nginx alone. */
+  trustProxyHops: 1 | 2;
 }
 
 /**
@@ -28,11 +31,15 @@ export interface ApiConstructProps {
  */
 export class ApiConstruct extends Construct {
   readonly environment: elasticbeanstalk.CfnEnvironment;
+  /** EB's public hostname for this environment. CloudFront needs a DNS name, not the instance IP. */
+  readonly originDomain: string;
 
   constructor(scope: Construct, id: string, props: ApiConstructProps) {
     super(scope, id);
 
     const appName = `the-drop-api-${props.envName}`;
+    const cnamePrefix = appName;
+    this.originDomain = `${cnamePrefix}.${Stack.of(this).region}.elasticbeanstalk.com`;
 
     const application = new elasticbeanstalk.CfnApplication(this, 'Application', {
       applicationName: appName,
@@ -67,6 +74,7 @@ export class ApiConstruct extends Construct {
     this.environment = new elasticbeanstalk.CfnEnvironment(this, 'Environment', {
       environmentName: `the-drop-api-${props.envName}`,
       applicationName: application.applicationName!,
+      cnamePrefix,
       // Solution stack for single-container Docker on Amazon Linux 2023.
       // Verify the current stack name with `aws elasticbeanstalk
       // list-available-solution-stacks` before deploying -- these strings
@@ -82,6 +90,17 @@ export class ApiConstruct extends Construct {
           namespace: 'aws:autoscaling:launchconfiguration',
           optionName: 'IamInstanceProfile',
           value: instanceProfile.ref,
+        },
+        {
+          namespace: 'aws:autoscaling:launchconfiguration',
+          optionName: 'SecurityGroups',
+          value: props.securityGroup.securityGroupId,
+        },
+        {
+          // Without this EB attaches its own default group next to ours, and the rules are unioned.
+          namespace: 'aws:autoscaling:launchconfiguration',
+          optionName: 'DisableDefaultEC2SecurityGroup',
+          value: 'true',
         },
         {
           namespace: 'aws:ec2:vpc',
@@ -119,6 +138,12 @@ export class ApiConstruct extends Construct {
           // NODE_ENV means "a deployed build" (Secure refresh cookie, no dev-only flags, and the
           // API refuses SSM_PARAM_PREFIX without it). The stage is envName, not NODE_ENV.
           value: 'production',
+        },
+        {
+          // An infra fact, set here and never in SSM: loadSecretsFromSsm would overwrite it.
+          namespace: 'aws:elasticbeanstalk:application:environment',
+          optionName: 'TRUST_PROXY_HOPS',
+          value: String(props.trustProxyHops),
         },
         {
           namespace: 'aws:elasticbeanstalk:application:environment',

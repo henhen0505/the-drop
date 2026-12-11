@@ -10,7 +10,10 @@ import { SecretsConstruct } from './secrets';
 export interface FrontendConstructProps {
   envName: string;
   apiEnvironment: elasticbeanstalk.CfnEnvironment;
+  /** EB's DNS name for the API (CloudFront rejects an IP address as an origin). */
+  apiOriginDomain: string;
   secrets: SecretsConstruct;
+  createDistribution: boolean;
 }
 
 /**
@@ -40,16 +43,24 @@ export class FrontendConstruct extends Construct {
       autoDeleteObjects: !isProd,
     });
 
-    if (!isProd) {
+    if (!props.createDistribution) {
       // Dev: no CloudFront distribution, per the environment table.
       return;
     }
 
-    const apiOrigin = new origins.HttpOrigin(props.apiEnvironment.attrEndpointUrl, {
+    const apiOrigin = new origins.HttpOrigin(props.apiOriginDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY, // EB SingleInstance has no TLS listener
+      // The API rejects /api/* requests without this value. It has to be a String parameter:
+      // CloudFront can't take an ssm-secure reference.
+      customHeaders: {
+        'X-Origin-Verify': props.secrets.stringValue(this, 'OriginSecret', 'origin-secret'),
+      },
     });
 
     this.distribution = new cloudfront.Distribution(this, 'Distribution', {
+      // DNS stops returning IPv6 edge addresses, so viewers arrive over IPv4. An IPv6 request that
+      // still gets through is keyed on its /56 (clientIpKey in the API).
+      enableIpv6: false,
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       defaultRootObject: 'index.html',
       defaultBehavior: {
@@ -66,6 +77,10 @@ export class FrontendConstruct extends Construct {
         },
       },
     });
+
+    // The origin is a hostname string, so CloudFormation sees no link to the environment. Without
+    // this it could delete the environment first and release a name the distribution still targets.
+    this.distribution.node.addDependency(props.apiEnvironment);
 
     // Published through SSM rather than an EB option setting: the API's
     // loadSecretsFromSsm picks it up as FRONTEND_URL at boot, and EB's

@@ -14,6 +14,8 @@ beforeEach(() => {
   // about something else.
   process.env.LOGIN_THROTTLE_SECRET = 'fixture-throttle-secret-32-characters!';
   process.env.SUPPORT_CONTACT = 'support@fixture.example';
+  // Deployed configs also require a proxy hop count (1 is valid without ORIGIN_SECRET).
+  process.env.TRUST_PROXY_HOPS = '1';
   vi.resetModules();
   delete process.env.LOG_PRETTY;
   delete process.env.DEV_LOG_RESET_LINKS;

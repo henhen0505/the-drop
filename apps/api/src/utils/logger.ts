@@ -26,6 +26,8 @@ const CREDENTIAL_HEADERS = [
   'Set-Cookie',
   'x-csrf-token',
   'x-api-key',
+  'x-origin-verify',
+  'X-Origin-Verify',
 ];
 const HEADER_HOLDERS = ['req', 'request', 'res', 'response', 'headers', '*.headers'];
 const SECRET_KEYS = [

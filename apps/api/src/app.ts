@@ -6,6 +6,8 @@ import { config } from './config/index';
 import { requestLogger } from './middleware/request-logger';
 import { createRateLimiters } from './middleware/rate-limit';
 import { rejectNonCanonicalPath } from './middleware/canonical-path';
+import { requireOriginSecret } from './middleware/origin-secret';
+import { logProxyChainOnce, requireProxyChain } from './middleware/proxy-chain-log';
 import { rejectCrossSiteFetch } from './middleware/same-origin';
 import { rejectNulInput } from './middleware/validate';
 import { notFoundHandler } from './middleware/not-found';
@@ -33,6 +35,10 @@ import { syncRouter } from './modules/admin/sync.router';
 export function createApp(): Express {
   const app = express();
 
+  // Set from TRUST_PROXY_HOPS in every environment, 0 included (see config/index.ts and
+  // design-bfd2-origin-lockdown.md section 2). req.ip, and so every IP rate limit, depends on it.
+  app.set('trust proxy', config.proxy.trustHops);
+
   app.use(helmet());
   // Same-origin in every real setup (Vite proxy, CloudFront), so no FRONTEND_URL means no CORS headers.
   app.use(cors({ origin: config.frontendUrl ?? false, credentials: true }));
@@ -46,6 +52,12 @@ export function createApp(): Express {
   app.get('/api/v1/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
   });
+
+  // A request that did not come through our CloudFront distribution is refused before it can spend
+  // any budget. Health stays ahead of it, so a wrong secret is told apart from a dead app.
+  if (config.proxy.originSecret) app.use(requireOriginSecret(config.proxy.originSecret));
+  app.use(logProxyChainOnce(config.proxy.trustHops));
+  app.use(requireProxyChain(config.proxy.trustHops));
 
   // Cross-site fetches must not spend a visitor's anonymous budget.
   app.use(rejectCrossSiteFetch);

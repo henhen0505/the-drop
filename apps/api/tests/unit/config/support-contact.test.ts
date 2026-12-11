@@ -11,6 +11,8 @@ const CONTACT = 'help@the-drop.example';
 
 beforeEach(() => {
   savedEnv = { ...process.env };
+  // Deployed configs also require a proxy hop count (1 is valid without ORIGIN_SECRET).
+  process.env.TRUST_PROXY_HOPS = '1';
   vi.resetModules();
   delete process.env.SSM_PARAM_PREFIX;
   delete process.env.SUPPORT_CONTACT;

@@ -7,7 +7,7 @@
     "lint": "eslint .",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"@the-drop/infra: no tests\" && exit 0",
+    "test": "vitest run",
     "synth": "cdk synth",
     "diff": "cdk diff"
   },
@@ -19,6 +19,7 @@
     "@types/node": "^22.9.0",
     "aws-cdk": "^2.164.1",
     "ts-node": "^10.9.2",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
   }
 }

@@ -11,6 +11,8 @@ const OTHER = 'another-throttle-secret-32-chars!!';
 
 beforeEach(() => {
   savedEnv = { ...process.env };
+  // Deployed configs also require a proxy hop count (1 is valid without ORIGIN_SECRET).
+  process.env.TRUST_PROXY_HOPS = '1';
   vi.resetModules();
   delete process.env.SSM_PARAM_PREFIX;
   delete process.env.LOGIN_THROTTLE_SECRET;

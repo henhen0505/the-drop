@@ -34,6 +34,11 @@ const envSchema = z
       .string()
       .min(32, 'LOGIN_THROTTLE_SECRET_PREVIOUS must be at least 32 characters')
       .optional(),
+    // Proxies in front of the app that append to X-Forwarded-For: 2 behind CloudFront and nginx, 1 behind
+    // nginx alone, 0 with none. Set by CDK, never SSM. Required, and never 0, when deployed (below).
+    TRUST_PROXY_HOPS: z.enum(['0', '1', '2']).optional(),
+    // The X-Origin-Verify value CloudFront sends. Set if and only if TRUST_PROXY_HOPS=2 when deployed.
+    ORIGIN_SECRET: z.string().min(32, 'ORIGIN_SECRET must be at least 32 characters').optional(),
     FRONTEND_URL: z.string().url().optional(),
     // Shown only on the login page's 429 state, so a throttled user can ask for a sign-in link.
     // Required when deployed (below). The message names the variable and never the value.
@@ -123,6 +128,36 @@ const envSchema = z
         );
       }
     }
+    // ORIGIN_SECRET is visible in CloudFront's config, so it must not double as another secret.
+    const secret = e.ORIGIN_SECRET;
+    if (secret) {
+      for (const other of [
+        'JWT_SECRET',
+        'LOGIN_THROTTLE_SECRET',
+        'LOGIN_THROTTLE_SECRET_PREVIOUS',
+      ] as const) {
+        if (secret === e[other]) fail('ORIGIN_SECRET', `ORIGIN_SECRET must differ from ${other}`);
+      }
+    }
+    if (!deployed) return;
+    // A wrong hop count puts every client in one bucket, or lets a forged X-Forwarded-For pick its own.
+    if (e.TRUST_PROXY_HOPS === undefined) {
+      fail(
+        'TRUST_PROXY_HOPS',
+        'TRUST_PROXY_HOPS is required when NODE_ENV=production or SSM_PARAM_PREFIX is set',
+      );
+    } else if (e.TRUST_PROXY_HOPS === '0') {
+      fail(
+        'TRUST_PROXY_HOPS',
+        'TRUST_PROXY_HOPS must be 1 or 2 when NODE_ENV=production or SSM_PARAM_PREFIX is set',
+      );
+    }
+    if (e.TRUST_PROXY_HOPS === '2' && !secret) {
+      fail('ORIGIN_SECRET', 'ORIGIN_SECRET is required when TRUST_PROXY_HOPS=2');
+    }
+    if (e.TRUST_PROXY_HOPS !== '2' && secret) {
+      fail('ORIGIN_SECRET', 'ORIGIN_SECRET is only allowed when TRUST_PROXY_HOPS=2');
+    }
   })
   .refine((e) => !e.DEV_LOG_RESET_LINKS || !!e.FRONTEND_URL, {
     message: 'DEV_LOG_RESET_LINKS requires FRONTEND_URL',
@@ -170,6 +205,11 @@ export const config = {
     url: env.DATABASE_URL,
   },
   frontendUrl: env.FRONTEND_URL,
+  // Read by createApp() at call time, not at import, so a test can flip it before creating an app.
+  proxy: {
+    trustHops: Number(env.TRUST_PROXY_HOPS ?? '0'),
+    originSecret: env.ORIGIN_SECRET,
+  },
   supportContact: env.SUPPORT_CONTACT,
   logging: {
     pretty: env.LOG_PRETTY,
