@@ -32,7 +32,9 @@ COPY --from=deps /app/package.json ./package.json
 COPY --from=builder /app/packages/types/dist ./packages/types/dist
 COPY --from=builder /app/packages/types/package.json ./packages/types/package.json
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
-COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
+# build-info.json is written by the deploy workflow only. The [n] makes it a wildcard, which may
+# match nothing, so a local build without the file still succeeds.
+COPY --from=builder /app/apps/api/package.json /app/apps/api/build-info.jso[n] ./apps/api/
 
 USER appuser
 WORKDIR /app/apps/api

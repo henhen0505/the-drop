@@ -22,7 +22,7 @@ aws configure --profile the-drop
 **Region: us-east-1.** A custom domain on CloudFront needs its ACM
 certificate in us-east-1, so this keeps everything in one region. The deploy
 workflow hardcodes `us-east-1`
-(`.github/workflows/deploy.yml:54`). No CDK code bakes in a region
+(`.github/workflows/deploy.yml:56`). No CDK code bakes in a region
 (`infra/cdk/bin/cdk.ts:12-16`), but you must set it in your environment so
 CDK and CloudFormation target the same region as the workflow:
 
@@ -220,6 +220,12 @@ The resource names below are deterministic, set by CDK constructs.
       "Effect": "Allow",
       "Action": ["cloudfront:CreateInvalidation"],
       "Resource": "arn:aws:cloudfront::*:distribution/*"
+    },
+    {
+      "Sid": "CloudFrontReadDomain",
+      "Effect": "Allow",
+      "Action": ["cloudfront:GetDistribution"],
+      "Resource": "arn:aws:cloudfront::*:distribution/DISTRIBUTION_ID"
     }
   ]
 }
@@ -227,13 +233,20 @@ The resource names below are deterministic, set by CDK constructs.
 
 Notes:
 
-- `aws s3 sync --delete` (`deploy.yml:123-130`) compares local and remote
+- `DISTRIBUTION_ID` is a placeholder until step 5a creates the distribution;
+  5a says when to fill it in. Until then the workflow's CloudFront check fails
+  at once with AccessDenied, after the API deploy and before the frontend.
+- The deploy step reads `DescribeEnvironments` and `DescribeEvents` while it
+  waits. Both the deploy step (on a re-run) and the CloudFront check read the
+  distribution's domain name with `GetDistribution`
+  (`infra/cdk/scripts/deploy-api.mjs`).
+- `aws s3 sync --delete` (`deploy.yml:133-140`) compares local and remote
   objects through ListObjectsV2, which needs `s3:ListBucket`. The
   `s3:GetObject` on the frontend bucket is not required for sync. It is
   left in the policy but can be dropped.
-- The CloudFront resource uses a wildcard because the distribution ID is not
-  known until after `cdk deploy`. You can scope it down to the exact
-  distribution ARN after the first deploy if you want.
+- The `CloudFrontInvalidation` resource uses a wildcard because the
+  distribution ID is not known until after `cdk deploy`. You can scope it down
+  to the exact distribution ARN after the first deploy if you want.
 - EB's service reads the deploy bundle from S3 with its own service role, so
   PutObject on the artifacts bucket may be all the deploy user needs there.
   `CreateApplicationVersion` may also check the bundle with the caller's
@@ -265,11 +278,11 @@ environment > name it `prod`.
 
 Add these three secrets:
 
-| Secret name             | Value                      | Source                                                               |
-| ----------------------- | -------------------------- | -------------------------------------------------------------------- |
-| `AWS_ACCESS_KEY_ID`     | Access key from step 3     | `deploy.yml:52`                                                      |
-| `AWS_SECRET_ACCESS_KEY` | Secret key from step 3     | `deploy.yml:53`                                                      |
-| `CLOUDFRONT_DIST_ID`    | CloudFront distribution ID | `deploy.yml:137` (not known until after step 5a; come back for this) |
+| Secret name             | Value                      | Source                                                                       |
+| ----------------------- | -------------------------- | ---------------------------------------------------------------------------- |
+| `AWS_ACCESS_KEY_ID`     | Access key from step 3     | `deploy.yml:54`                                                              |
+| `AWS_SECRET_ACCESS_KEY` | Secret key from step 3     | `deploy.yml:55`                                                              |
+| `CLOUDFRONT_DIST_ID`    | CloudFront distribution ID | `deploy.yml:109,122,147` (not known until after step 5a; come back for this) |
 
 Also add yourself as a required reviewer on the `prod` environment, so no
 run reaches the secrets without your approval. The job is gated to CI runs
@@ -349,7 +362,9 @@ aws cloudfront list-distributions \
 If the comment-based filter doesn't match, list all distributions and find
 the one whose origin points to the EB endpoint.
 
-Go back to step 4 and set `CLOUDFRONT_DIST_ID` in the GitHub environment.
+Go back to step 4 and set `CLOUDFRONT_DIST_ID` in the GitHub environment. Then
+replace `DISTRIBUTION_ID` in the deploy policy's `CloudFrontReadDomain`
+statement (section 3) with the same ID and rerun its `put-user-policy`.
 
 ### 5b. Database migrations and genre seed
 
@@ -452,19 +467,67 @@ The deploy workflow triggers automatically after a successful CI run on the
 CI has no manual trigger. You can re-run the latest CI run on `main` from the
 Actions tab to deploy without a new commit. The EB version label is the
 commit SHA, and the workflow skips `create-application-version` when that
-label already exists, so a re-run after a failed attempt is safe. It still
-needs the environment to be Ready: `update-environment` is rejected while a
-previous update is in progress.
+label already exists, so a re-run after a failed attempt is safe. If EB says
+the environment is Ready and Green on that SHA and a request through
+CloudFront already shows that SHA in `/api/v1/health`, the re-run skips
+`update-environment` too and goes straight to the checks. EB's label alone
+doesn't prove the instance runs the SHA: after a failed build EB can keep the
+new label and report Green while the old container still serves. So when
+CloudFront shows another version, or the request fails, the re-run updates the
+environment again. If a previous update is still in progress, the run waits for
+it to finish (inside the 20 minutes below) before calling `update-environment`,
+which EB rejects until the environment is Ready. If EB stays busy so long that
+less than 12 minutes of the 20 are left, the run fails without updating; re-run
+it once EB is Ready.
+
+Re-running CI for a commit from before this check existed fails at the missing
+`deploy-api.mjs`, after the bundle upload. Deploy a newer commit instead; a
+rollback is the manual `update-environment` in section 7.
 
 The first deploy will:
 
-1. Build and upload the API bundle to `s3://the-drop-deploy-artifacts-prod/`
-2. Create an EB application version (unless one with that label exists) and
-   update the environment
-3. Wait until the environment is Ready on that version and not Red (up to
-   20 minutes; the job fails otherwise and the frontend is not touched)
-4. Sync the frontend build to `s3://the-drop-frontend-prod/`
-5. Invalidate `/index.html` in CloudFront
+1. Write the commit SHA to `apps/api/build-info.json`, then build and upload
+   the API bundle to `s3://the-drop-deploy-artifacts-prod/`
+2. Create an EB application version (unless one with that label exists)
+3. Wait for any update still running to finish, then update the environment to
+   that version, unless a re-run finds it Ready and Green there with CloudFront
+   already serving it (`infra/cdk/scripts/deploy-api.mjs rollout`)
+4. Poll EB every 15 seconds until the environment is Ready on that version with
+   Green health on 3 polls in a row. After an update, EB must also have logged
+   at least one event since the update started (it logs one when an update
+   begins), so an events query that silently returns nothing can't pass the run.
+   Any ERROR or FATAL event from EB since the update fails the run, as does Red
+   health once Ready on the new version or an Aborting, Terminating or
+   Terminated environment. After an ERROR event the run keeps polling until EB
+   leaves Updating before it fails, so the job holds the deploy lock until EB is
+   done and a queued deploy doesn't start into a half-finished update. A describe
+   call that fails transiently (throttling, a network error) is retried on the
+   next poll; a permission or credential error, a bad parameter or an unknown
+   distribution is not. Steps 3 and 4 share one 20-minute limit.
+5. Check the API through CloudFront (`deploy-api.mjs verify`): look up the
+   distribution's domain, poll `/api/v1/health` until its `version` is the
+   deployed SHA, then require a 200 JSON response from `/api/v1/genres`. Health
+   skips the origin-secret and proxy-chain guards, so the genres call is what
+   catches a wrong `X-Origin-Verify` value or a short proxy chain. It passes
+   only on 2 good checks in a row, 5 seconds apart. Up to 3 minutes.
+6. Sync the frontend build to `s3://the-drop-frontend-prod/`
+7. Invalidate `/index.html` in CloudFront
+
+If step 3, 4 or 5 fails, the job stops and the frontend is not touched. The
+steps have timeouts above the scripts' worst cases (35 and 8 minutes, which
+allow for AWS CLI calls killed after 120 seconds), so the scripts report the
+failure, not GitHub. The job has a 60-minute timeout. Step 5 needs section 5b
+done first: without the tables, `/api/v1/genres` returns 500 and the run stops
+there.
+
+The event cutoff for step 4 comes from EB's own clock where it can. Before
+`update-environment` the script reads EB's recent events (back to one minute
+before the runner's clock) and starts the ERROR check 1 ms after the newest one,
+so an earlier deploy's errors, such as the failed deploy this one queued behind,
+don't fail this run. With no recent event the cutoff is the runner's clock one
+minute before, and the minute covers any skew between the two clocks. An ERROR
+event that appears after the cutoff and isn't from this update means something
+else changed the environment during the deploy.
 
 EB will pull the Docker image, build it from the Dockerfile
 (`apps/api/Dockerfile`), and start the container. On boot, the app:
@@ -481,8 +544,13 @@ EB will pull the Docker image, build it from the Dockerfile
 
 ### 5d. Set CLOUDFRONT_DIST_ID (if not done already)
 
-If you skipped this in step 5a, do it now. The deploy workflow needs it to
-invalidate the CloudFront cache after frontend deploys (`deploy.yml:134-138`).
+If you skipped this in step 5a, do it now, along with the `DISTRIBUTION_ID` in
+the deploy policy. The deploy workflow needs it to check the API through
+CloudFront (before the API deploy on a re-run, and before the frontend goes out)
+and to invalidate the CloudFront cache afterwards. Without the secret the deploy
+step fails before it touches EB. With the secret but without the policy
+`DISTRIBUTION_ID`, the run fails after the API deploy and the frontend is not
+touched. Re-run it once both are set.
 
 ### 5e. Smoke checks
 
@@ -522,7 +590,7 @@ Also check the rest:
 
 ```bash
 curl https://$CF/api/v1/health
-# Expected: {"status":"ok"}
+# Expected: {"status":"ok","version":"<the deployed commit SHA>"}
 
 curl -I https://$CF/
 # Expected: 200, Content-Type: text/html
@@ -735,11 +803,12 @@ gets a 403. Then rerun step 1 of section 5e.
 
 ### EB failed deploy rollback
 
-EB checks `/api/v1/health` (`apps/api/.ebextensions/healthcheck.config:5`).
-The environment type is SingleInstance (`api.ts:133`), and EB does not
-reliably roll back a failed deploy there. A failed deploy can leave the
-environment degraded on the new version, and the workflow's wait step then
-fails the run. Roll back manually:
+The environment type is SingleInstance (`api.ts:133`). EB doesn't use an HTTP
+health-check URL there (`healthcheck.config` only takes effect behind a load
+balancer), and it does not reliably roll back a failed deploy. A failed deploy
+can leave the environment degraded on the new version. The workflow's deploy
+step or its CloudFront check then fails the run before the frontend changes.
+Roll back manually:
 
 ```bash
 aws elasticbeanstalk update-environment \

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import supertest from 'supertest';
 
 // Keep a local apps/api/.env from supplying FRONTEND_URL; these tests need it unset.
@@ -78,15 +78,44 @@ vi.mock('../../src/modules/notifications/notification.service', () => ({
   markAllRead: vi.fn(),
 }));
 
+vi.mock('../../src/build-info', () => ({ readBuildVersion: vi.fn(() => null) }));
+
 import { createApp } from '../../src/app';
+import { readBuildVersion } from '../../src/build-info';
+
+const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 describe('GET /api/v1/health', () => {
-  it('returns 200 with status ok', async () => {
+  beforeEach(() => {
+    vi.mocked(readBuildVersion).mockClear();
+  });
+
+  it('returns 200 with status ok and a null version when there is no build info', async () => {
+    vi.mocked(readBuildVersion).mockReturnValueOnce(null);
     const app = createApp();
     const response = await supertest(app).get('/api/v1/health');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: 'ok' });
+    expect(response.body).toEqual({ status: 'ok', version: null });
+  });
+
+  it('reports the deployed SHA as version', async () => {
+    vi.mocked(readBuildVersion).mockReturnValueOnce(SHA);
+    const app = createApp();
+    const response = await supertest(app).get('/api/v1/health');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'ok', version: SHA });
+  });
+
+  it('reads the build info once at boot, not per request', async () => {
+    vi.mocked(readBuildVersion).mockReturnValueOnce(SHA);
+    const app = createApp();
+    await supertest(app).get('/api/v1/health');
+    const second = await supertest(app).get('/api/v1/health');
+
+    expect(second.body).toEqual({ status: 'ok', version: SHA });
+    expect(readBuildVersion).toHaveBeenCalledTimes(1);
   });
 });
 

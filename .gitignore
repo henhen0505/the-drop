@@ -9,3 +9,5 @@ coverage/
 *.log
 .DS_Store
 realdb-report.json
+# Written by the deploy workflow (deploy.yml) before it zips the API bundle
+apps/api/build-info.json

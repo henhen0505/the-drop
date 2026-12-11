@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './config/index';
+import { readBuildVersion } from './build-info';
 import { requestLogger } from './middleware/request-logger';
 import { createRateLimiters } from './middleware/rate-limit';
 import { rejectNonCanonicalPath } from './middleware/canonical-path';
@@ -48,9 +49,11 @@ export function createApp(): Express {
   // A path containing `//` is rejected before any matcher can interpret it two ways.
   app.use(rejectNonCanonicalPath);
 
-  // Health is registered ahead of the guards and limiters so it is never counted.
+  // Health is registered ahead of the guards and limiters so it is never counted. The version is
+  // read once here; the deploy workflow polls health through CloudFront until it shows the new SHA.
+  const version = readBuildVersion();
   app.get('/api/v1/health', (_req, res) => {
-    res.status(200).json({ status: 'ok' });
+    res.status(200).json({ status: 'ok', version });
   });
 
   // A request that did not come through our CloudFront distribution is refused before it can spend

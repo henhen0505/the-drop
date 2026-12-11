@@ -32,6 +32,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: prod
+    # The two step timeouts below, plus 17 minutes for the checkout, uploads and frontend sync.
+    timeout-minutes: 60
 
     steps:
       # workflow_run runs against the default branch tip, so pin the checkout to
@@ -53,21 +55,30 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
 
+      # Runs infra/cdk/scripts/deploy-api.mjs, which has no dependencies, so no npm ci.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       # EB builds the image from the bundle, and apps/api/Dockerfile expects the
       # monorepo root as its context. So the bundle is the root manifests plus
       # packages/types and apps/api, with the Dockerfile and .ebextensions/
       # lifted to the top level where EB looks for them. The bucket name is
       # fixed by CDK (constructs/deploy-artifacts.ts), like the frontend bucket.
-      - name: Deploy API to EB
+      # build-info.json carries the SHA into the image, where /api/v1/health
+      # reports it for the CloudFront check below.
+      - name: Upload API version
         env:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          printf '{"sha":"%s"}\n' "$SHA" > apps/api/build-info.json
           zip -r deploy.zip package.json package-lock.json turbo.json tsconfig.json \
             packages/types apps/api \
             -x 'packages/types/dist/*' 'apps/api/dist/*' '*/node_modules/*' \
                'apps/api/.ebextensions/*' 'apps/api/Dockerfile'
           zip -j deploy.zip apps/api/Dockerfile
           (cd apps/api && zip -r ../../deploy.zip .ebextensions)
+          unzip -l deploy.zip apps/api/build-info.json # fails the step if it's missing
           aws s3 cp deploy.zip "s3://the-drop-deploy-artifacts-prod/api/$SHA.zip"
           # Re-runs: the label can already exist from an earlier attempt.
           existing=$(aws elasticbeanstalk describe-application-versions \
@@ -80,37 +91,36 @@ jobs:
               --version-label "$SHA" \
               --source-bundle "S3Bucket=the-drop-deploy-artifacts-prod,S3Key=api/$SHA.zip"
           fi
-          aws elasticbeanstalk update-environment \
-            --environment-name the-drop-api-prod \
-            --version-label "$SHA"
 
-      # update-environment returns at once while EB is still building. Wait for
-      # the environment to be Ready on this version before touching the frontend,
-      # so the new SPA never runs against the old API. Polled by hand because
-      # 'aws elasticbeanstalk wait environment-updated' gives up after ~400 s.
-      - name: Wait for EB deployment
+      # Waits for any update still running, then calls update-environment
+      # (skipped on a re-run when EB is already Ready and Green on this SHA and
+      # CloudFront serves it), then polls until EB is Ready on this version with
+      # Green health on 3 polls in a row. Any ERROR event since the update fails
+      # the step once EB has finished updating, and a describe call that fails
+      # transiently is retried. The script bounds all of it at 20 minutes
+      # ('aws elasticbeanstalk wait environment-updated' gives up after ~400 s).
+      # The step timeout is above the script's worst case, which includes AWS
+      # CLI calls killed at 120 s, so the script reports the failure.
+      - name: Deploy API to EB
+        timeout-minutes: 35
         env:
           SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          for i in $(seq 1 80); do
-            row=$(aws elasticbeanstalk describe-environments \
-              --environment-names the-drop-api-prod \
-              --query 'Environments[0].[Status,VersionLabel,Health]' --output text)
-            echo "$row"
-            status=$(echo "$row" | cut -f1)
-            label=$(echo "$row" | cut -f2)
-            health=$(echo "$row" | cut -f3)
-            if [ "$status" = "Ready" ] && [ "$label" = "$SHA" ]; then
-              if [ "$health" = "Red" ]; then
-                echo "EB environment is Ready on $SHA but health is Red"
-                exit 1
-              fi
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "Timed out after 20 minutes waiting for EB to deploy $SHA"
-          exit 1
+          EB_ENVIRONMENT: the-drop-api-prod
+          CLOUDFRONT_DIST_ID: ${{ secrets.CLOUDFRONT_DIST_ID }}
+        run: node infra/cdk/scripts/deploy-api.mjs rollout
+
+      # Green in EB is not proof the API serves: a SingleInstance environment
+      # has no HTTP health check. So poll /api/v1/health through CloudFront (the
+      # only way in) until it reports this SHA, then require a 200 from a
+      # guarded route, which catches a wrong origin secret or a short proxy
+      # chain, on 2 checks in a row. Only then does the new SPA go out. Bounded
+      # at 3 minutes; the step timeout is above the script's worst case.
+      - name: Check the API through CloudFront
+        timeout-minutes: 8
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFRONT_DIST_ID: ${{ secrets.CLOUDFRONT_DIST_ID }}
+        run: node infra/cdk/scripts/deploy-api.mjs verify
 
       # Vite emits content-hashed files only under assets/, so only those get the
       # 1-year immutable cache. Everything else (favicon etc.) is unhashed and gets
