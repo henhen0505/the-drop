@@ -51,7 +51,7 @@ the-drop/
 
 ### Prerequisites
 
-- Node.js >= 20
+- Node.js >= 22 (CI and the production image run 24)
 - npm (workspaces used; no yarn/pnpm)
 - Docker (for PostgreSQL)
 

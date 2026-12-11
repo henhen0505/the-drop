@@ -3,7 +3,7 @@
 # the @the-drop/types workspace package via npm workspaces.
 
 # ---- Stage 1: builder (compiles TS -> JS for both packages) -------------
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json turbo.json tsconfig.json ./
 COPY packages/types/package.json ./packages/types/package.json
@@ -14,7 +14,7 @@ COPY apps/api ./apps/api
 RUN npx turbo run build --filter=@the-drop/api
 
 # ---- Stage 2: production dependencies only -------------------------------
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/types/package.json ./packages/types/package.json
@@ -22,7 +22,7 @@ COPY apps/api/package.json ./apps/api/package.json
 RUN npm ci --omit=dev
 
 # ---- Stage 3: runtime ------------------------------------------------------
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 RUN addgroup -g 1001 -S appgroup && \
     adduser -S appuser -u 1001 -G appgroup

@@ -8,7 +8,7 @@ const inFlight = new Set<Promise<void>>();
 /**
  * Runs `fn` a microtask later, outside the caller's request. Nothing awaits it: a rejection or a
  * synchronous throw is logged under `err` and swallowed, so it can never become an unhandled
- * rejection (Node 22 exits the process on one).
+ * rejection (Node exits the process on one).
  */
 export function runDetached(task: string, fn: () => unknown): void {
   if (inFlight.size >= DETACHED_MAX_IN_FLIGHT) {

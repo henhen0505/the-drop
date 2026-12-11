@@ -32,7 +32,8 @@ export CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --outpu
 export CDK_DEFAULT_REGION=us-east-1
 ```
 
-**Node 20** (matches CI: `.github/workflows/ci.yml:20`).
+**Node 24** (matches CI, `.github/workflows/ci.yml:20`, and the API image,
+`apps/api/Dockerfile`). Node 22 also works for the CDK commands.
 
 **CDK CLI:**
 
