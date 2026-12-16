@@ -479,11 +479,7 @@ export interface CreateAdminEventInput {
  * DUPLICATE_*: other rows look like the one being saved; resend with the confirm flag to proceed.
  */
 export type ConflictReason =
-  | 'STALE'
-  | 'DUPLICATE_NAME'
-  | 'DUPLICATE_VENUE'
-  | 'REFERENCED_DRAFT'
-  | 'RESOLUTION_MISMATCH';
+  'STALE' | 'DUPLICATE_NAME' | 'DUPLICATE_VENUE' | 'REFERENCED_DRAFT' | 'RESOLUTION_MISMATCH';
 
 /** `error.details` of a 409 STALE response; `updatedAt` is the row's current value. */
 export interface StaleConflictDetails {
