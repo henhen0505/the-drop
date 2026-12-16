@@ -1,4 +1,5 @@
 import { NotImplementedError } from '../../utils/errors';
+import { isUuid } from '../../utils/uuid';
 import { isConfigured, lastfmFetch } from './lastfm.client';
 import type { LastfmArtistInfoResponse, LastfmArtistResult } from './lastfm.types';
 
@@ -23,7 +24,7 @@ function normalizeArtistInfo(raw: LastfmArtistInfoResponse['artist']): LastfmArt
 
   return {
     name: raw.name,
-    mbid: raw.mbid || null,
+    mbid: isUuid(raw.mbid) ? raw.mbid.toLowerCase() : null,
     bio: cleanBio,
     tags,
     similarArtists,

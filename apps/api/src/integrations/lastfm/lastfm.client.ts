@@ -1,5 +1,6 @@
 import { config } from '../../config/index';
 import { logger } from '../../utils/logger';
+import { sanitizeJson } from '../sanitize';
 
 const LASTFM_API_BASE = 'https://ws.audioscrobbler.com/2.0/';
 
@@ -25,7 +26,7 @@ async function lastfmFetch<T>(params: Record<string, string>): Promise<T> {
     throw new Error(`Last.fm API error: ${res.status}`);
   }
 
-  return (await res.json()) as T;
+  return sanitizeJson((await res.json()) as T);
 }
 
 export { isConfigured, lastfmFetch };

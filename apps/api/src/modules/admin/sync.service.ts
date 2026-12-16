@@ -1,11 +1,13 @@
-import { and, eq } from 'drizzle-orm';
+import { DrizzleQueryError, and, eq } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { syncStatus } from '../../db/schema/admin';
 import { incomingEvents } from '../../db/schema/event-sources';
 import { fetchAllEvents } from '../../integrations/ticketmaster';
+import { JsonTooDeepError, sanitizeJson, sanitizeText } from '../../integrations/sanitize';
 import { processPendingBatch } from '../../dedup/processor';
 import { takeGeoCounters } from '../../dedup/venue-matcher';
 import { logger } from '../../utils/logger';
+import { pgErrorCode } from '../../utils/pg-error';
 
 // Iterating a fixed list of states (instead of one nationwide query) works around Discovery v2's
 // page * size < 1000 truncation ceiling per query. Easy to extend as coverage grows.
@@ -24,12 +26,18 @@ export const TM_TARGET_STATES = [
 
 const SYNC_WINDOW_DAYS = 30;
 const BATCH_SIZE = 50;
+const MAX_REJECTION_WARNINGS = 20;
+const MAX_LOGGED_ID_LENGTH = 100;
 
 export interface SyncResult {
   eventsStaged: number;
   eventsProcessed: number;
   eventsFailed: number;
   eventsSkipped: number;
+  /** Records the staging step refused as bad data (see recordRejection) and skipped. */
+  eventsRejected: number;
+  /** Staged records whose stored copy differs from what Ticketmaster sent (NUL or lone surrogate fixed). */
+  eventsSanitized: number;
 }
 
 // The select-then-insert guard below has a TOCTOU race under concurrent sync triggers (no lock
@@ -65,18 +73,18 @@ async function stageEvent(
   return 'staged';
 }
 
-async function recordSuccess(eventsSynced: number): Promise<void> {
+async function recordSuccess(eventsSynced: number, note: string | null): Promise<void> {
   await db
     .insert(syncStatus)
     .values({
       sourceType: 'TICKETMASTER',
       lastSuccessAt: new Date(),
       eventsSynced,
-      lastError: null,
+      lastError: note,
     })
     .onConflictDoUpdate({
       target: syncStatus.sourceType,
-      set: { lastSuccessAt: new Date(), eventsSynced, lastError: null, updatedAt: new Date() },
+      set: { lastSuccessAt: new Date(), eventsSynced, lastError: note, updatedAt: new Date() },
     });
 }
 
@@ -91,10 +99,48 @@ async function recordFailure(message: string): Promise<void> {
 }
 
 /**
+ * Why a staging error means "this record is bad" rather than "the run is broken", as a short
+ * reason string, or undefined when the error must abort the run. Record-bad: our own depth cap,
+ * SQLSTATE class 22 (data exception: a type's input function refused one value) and 54000/54001
+ * (program limit exceeded). Everything else aborts: no SQLSTATE (connection down, pool timeout),
+ * classes 08, 40, 53, 57, 58, XX, and 23 or 42 (the schema or code changed under us).
+ */
+function recordRejection(err: unknown): string | undefined {
+  if (err instanceof JsonTooDeepError) return 'too-deep';
+  const code = pgErrorCode(err);
+  if (code && (code.startsWith('22') || code === '54000' || code === '54001')) return code;
+  return undefined;
+}
+
+/**
+ * The text stored in sync_status.last_error for a failed run. A database error's own message
+ * embeds the bound parameters, i.e. the whole Ticketmaster record, and that column is shown in
+ * the admin UI, so database errors are reduced to their code.
+ */
+function failureMessage(err: unknown): string {
+  const sqlState = pgErrorCode(err);
+  if (sqlState) return `Database error (${sqlState}) during Ticketmaster sync`;
+  if (err instanceof DrizzleQueryError) {
+    const causeCode = (err.cause as { code?: unknown } | undefined)?.code;
+    if (typeof causeCode === 'string' && /^[A-Z0-9_]{1,32}$/.test(causeCode)) {
+      return `Database error (${causeCode}) during Ticketmaster sync`;
+    }
+    return 'Database error during Ticketmaster sync';
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
  * Pulls Ticketmaster's Music listings for the next 30 days across the target states, stages each
  * as a PENDING incoming_events row, then drains the dedup pipeline until nothing is left pending.
  * The sync_status row is upserted regardless of outcome; a failure is re-thrown after that write so
  * the caller's own error handling still sees it.
+ *
+ * Each record is sanitized and staged on its own: a record the data layer refuses (recordRejection)
+ * is counted in eventsRejected and skipped, so one poison record cannot block the drain. Any other
+ * error aborts the run. If every fetched record is rejected the run fails, since that points at a
+ * systematic fault rather than bad records. A run that rejects some records still succeeds, with a
+ * payload-free note in last_error.
  */
 export async function syncTicketmaster(): Promise<SyncResult> {
   const result: SyncResult = {
@@ -102,6 +148,22 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     eventsProcessed: 0,
     eventsFailed: 0,
     eventsSkipped: 0,
+    eventsRejected: 0,
+    eventsSanitized: 0,
+  };
+  // A Map, not an object: integer-like reasons such as '22021' would otherwise sort ahead of 'too-deep'.
+  const rejectedByReason = new Map<string, number>();
+  let warningsLogged = 0;
+
+  const reject = (reason: string, rawId: unknown, stateCode: string): void => {
+    result.eventsRejected++;
+    rejectedByReason.set(reason, (rejectedByReason.get(reason) ?? 0) + 1);
+    if (warningsLogged < MAX_REJECTION_WARNINGS) {
+      warningsLogged++;
+      const externalId =
+        typeof rawId === 'string' ? sanitizeText(rawId.slice(0, MAX_LOGGED_ID_LENGTH)) : undefined;
+      logger.warn({ externalId, stateCode, reason }, 'Ticketmaster record rejected at staging');
+    }
   };
 
   takeGeoCounters(); // discard anything left over from a previous run
@@ -113,12 +175,36 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     const endDateTime = endDate.toISOString();
 
     for (const stateCode of TM_TARGET_STATES) {
-      const rawEvents = await fetchAllEvents({ stateCode, startDateTime, endDateTime });
+      const rawEvents: unknown[] = await fetchAllEvents({ stateCode, startDateTime, endDateTime });
+
       for (const raw of rawEvents) {
-        const outcome = await stageEvent(raw.id, raw);
-        if (outcome === 'staged') result.eventsStaged++;
-        else result.eventsSkipped++;
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+          reject('not-an-object', undefined, stateCode);
+          continue;
+        }
+        try {
+          const record = sanitizeJson(raw as { id?: string });
+          const outcome = await stageEvent(record.id, record);
+          if (outcome === 'staged') {
+            result.eventsStaged++;
+            if (record !== raw) result.eventsSanitized++;
+          } else {
+            result.eventsSkipped++;
+          }
+        } catch (err) {
+          const reason = recordRejection(err);
+          if (reason === undefined) throw err;
+          reject(reason, (raw as { id?: unknown }).id, stateCode);
+        }
       }
+    }
+
+    const fetched = result.eventsStaged + result.eventsSkipped + result.eventsRejected;
+    const reasons = [...rejectedByReason]
+      .map(([reason, count]) => `${reason}: ${count}`)
+      .join(', ');
+    if (fetched > 0 && result.eventsRejected === fetched) {
+      throw new Error(`All ${fetched} Ticketmaster records were rejected at staging (${reasons})`);
     }
 
     for (;;) {
@@ -131,14 +217,27 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     // PT-a: the Ticketmaster zone/coordinate field paths are unverified. If tmRecordsMissingGeo is close
     // to the number of Ticketmaster records processed, the paths are wrong (follow-up: confirm against
     // the first live sync); the extractor treats a missing path as null, so nothing else fails.
-    logger.info({ ...takeGeoCounters(), ...result }, 'Ticketmaster sync summary');
+    logger.info(
+      { ...takeGeoCounters(), ...result, rejectedByReason: Object.fromEntries(rejectedByReason) },
+      'Ticketmaster sync summary',
+    );
 
-    await recordSuccess(result.eventsStaged);
+    const note =
+      result.eventsRejected > 0
+        ? `Succeeded; ${result.eventsRejected} of ${fetched} records rejected at staging (${reasons})`
+        : null;
+    await recordSuccess(result.eventsStaged, note);
     return result;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logger.error({ err }, 'Ticketmaster sync failed');
-    await recordFailure(message);
+    logger.error(
+      { err, ...result, rejectedByReason: Object.fromEntries(rejectedByReason) },
+      'Ticketmaster sync failed',
+    );
+    try {
+      await recordFailure(failureMessage(err));
+    } catch (recordErr) {
+      logger.error({ err: recordErr }, 'Could not record the Ticketmaster sync failure');
+    }
     throw err;
   }
 }

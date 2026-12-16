@@ -1,5 +1,6 @@
 import { config } from '../../config/index';
 import { logger } from '../../utils/logger';
+import { sanitizeJson } from '../sanitize';
 import type {
   SpotifyTokenResponse,
   SpotifyArtistRaw,
@@ -61,7 +62,7 @@ async function spotifyFetch<T>(path: string): Promise<T> {
     throw new Error(`Spotify API error: ${res.status} on ${path}`);
   }
 
-  return (await res.json()) as T;
+  return sanitizeJson((await res.json()) as T);
 }
 
 export { isConfigured, spotifyFetch };

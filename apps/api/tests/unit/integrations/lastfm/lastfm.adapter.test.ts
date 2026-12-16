@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LastfmArtistInfoResponse } from '../../../../src/integrations/lastfm/lastfm.types';
+import { MAX_JSON_DEPTH } from '../../../../src/integrations/sanitize';
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
@@ -29,7 +30,7 @@ function makeArtistInfo(
   return {
     artist: {
       name: 'Fred Again',
-      mbid: 'mbid-123',
+      mbid: '123e4567-e89b-12d3-a456-426614174000',
       bio: { summary: '<a href="#">Fred again..</a> is a UK producer. Read more on Last.fm.' },
       tags: { tag: [{ name: 'uk garage' }, { name: 'electronic' }] },
       similar: { artist: [{ name: 'Skrillex' }, { name: 'Four Tet' }] },
@@ -70,7 +71,7 @@ describe('lastfm adapter', () => {
 
     expect(result).toEqual({
       name: 'Fred Again',
-      mbid: 'mbid-123',
+      mbid: '123e4567-e89b-12d3-a456-426614174000',
       bio: 'Fred again.. is a UK producer.',
       tags: ['uk garage', 'electronic'],
       similarArtists: ['Skrillex', 'Four Tet'],
@@ -137,5 +138,58 @@ describe('lastfm adapter', () => {
     const result = await getArtistInfo('Fred Again');
 
     expect(result).toBeNull();
+  });
+
+  // A2
+  it('strips NUL and lone surrogates from the bio, tags and name', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(
+        makeArtistInfo({
+          name: 'Fred\u0000 Again',
+          bio: { summary: 'Producer\u0000 \uD800 from the UK' },
+          tags: { tag: [{ name: 'uk\u0000 garage' }, { name: 'bass\uDC00' }] },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getArtistInfo } = await loadAdapter();
+    const result = await getArtistInfo('Fred Again');
+
+    expect(result).toMatchObject({
+      name: 'Fred Again',
+      bio: 'Producer \uFFFD from the UK',
+      tags: ['uk garage', 'bass\uFFFD'],
+    });
+  });
+
+  it('keeps a valid mbid (lower-cased) and nulls a malformed one', async () => {
+    const upper = '123e4567-e89b-12d3-a456-426614174000'.toUpperCase();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeArtistInfo({ mbid: upper })))
+      .mockResolvedValueOnce(jsonResponse(makeArtistInfo({ mbid: 'not-a-uuid' })))
+      .mockResolvedValueOnce(jsonResponse(makeArtistInfo({ mbid: '' })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getArtistInfo } = await loadAdapter();
+
+    expect((await getArtistInfo('a'))?.mbid).toBe('123e4567-e89b-12d3-a456-426614174000');
+    expect((await getArtistInfo('b'))?.mbid).toBeNull();
+    expect((await getArtistInfo('c'))?.mbid).toBeNull();
+  });
+
+  // A4
+  it('returns null for a response nested past the depth cap', async () => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < MAX_JSON_DEPTH + 5; i++) deep = [deep];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ artist: { name: 'Deep', mbid: '', extra: deep } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getArtistInfo } = await loadAdapter();
+
+    expect(await getArtistInfo('Deep')).toBeNull();
   });
 });

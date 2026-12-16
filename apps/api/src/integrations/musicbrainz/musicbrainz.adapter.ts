@@ -1,3 +1,4 @@
+import { isUuid } from '../../utils/uuid';
 import { rateLimitedFetch } from './musicbrainz.client';
 import type { MusicBrainzArtistResult, MusicBrainzBrowseResponse } from './musicbrainz.types';
 
@@ -7,9 +8,11 @@ function normalizeArtist(raw: {
   disambiguation?: string;
   type?: string;
   country?: string;
-}): MusicBrainzArtistResult {
+}): MusicBrainzArtistResult | null {
+  // artists.musicbrainz_id is a uuid column; a malformed id would fail the write with 22P02.
+  if (!isUuid(raw.id)) return null;
   return {
-    mbid: raw.id,
+    mbid: raw.id.toLowerCase(),
     name: raw.name,
     disambiguation: raw.disambiguation ?? null,
     type: raw.type ?? null,

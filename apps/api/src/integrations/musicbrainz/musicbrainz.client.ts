@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger';
+import { sanitizeJson } from '../sanitize';
 
 const MB_API_BASE = 'https://musicbrainz.org/ws/2';
 const USER_AGENT = 'TheDrop/1.0.0 (https://github.com/thedrop)';
@@ -29,7 +30,7 @@ async function rateLimitedFetch<T>(path: string): Promise<T> {
     throw new Error(`MusicBrainz API error: ${res.status} on ${path}`);
   }
 
-  return (await res.json()) as T;
+  return sanitizeJson((await res.json()) as T);
 }
 
 export { rateLimitedFetch };

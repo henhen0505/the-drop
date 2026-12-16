@@ -44,6 +44,8 @@ describe('handleEventSyncTicketmaster', () => {
       eventsProcessed: 5,
       eventsFailed: 0,
       eventsSkipped: 0,
+      eventsRejected: 0,
+      eventsSanitized: 0,
     });
 
     await handleEventSyncTicketmaster(MESSAGE);

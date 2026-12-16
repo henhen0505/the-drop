@@ -36,7 +36,14 @@ describe('triggerSync', () => {
         new Promise((resolve) =>
           setImmediate(() => {
             syncResolved = true;
-            resolve({ eventsStaged: 0, eventsProcessed: 0, eventsFailed: 0, eventsSkipped: 0 });
+            resolve({
+              eventsStaged: 0,
+              eventsProcessed: 0,
+              eventsFailed: 0,
+              eventsSkipped: 0,
+              eventsRejected: 0,
+              eventsSanitized: 0,
+            });
           }),
         ),
     );

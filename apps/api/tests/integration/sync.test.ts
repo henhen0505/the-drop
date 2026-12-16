@@ -188,6 +188,8 @@ describe('POST /api/v1/admin/sync/trigger', () => {
       eventsProcessed: 0,
       eventsFailed: 0,
       eventsSkipped: 0,
+      eventsRejected: 0,
+      eventsSanitized: 0,
     });
 
     const res = await supertest(app)

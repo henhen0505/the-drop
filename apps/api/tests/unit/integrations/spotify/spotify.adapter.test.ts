@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_JSON_DEPTH } from '../../../../src/integrations/sanitize';
 import type {
   SpotifyArtistRaw,
   SpotifySearchResponse,
@@ -213,5 +214,58 @@ describe('spotify adapter', () => {
     const { getArtist } = await loadAdapter();
 
     await expect(getArtist('artist-1')).rejects.toThrow('Spotify API error: 500');
+  });
+
+  // A1
+  it('getArtist strips NUL and lone surrogates from name and genres', async () => {
+    const raw = makeRawArtist({ name: 'Fred\u0000 Again\uD800', genres: ['uk\u0000 garage'] });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(tokenBody))
+      .mockResolvedValueOnce(jsonResponse(raw));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getArtist } = await loadAdapter();
+    const result = await getArtist('artist-1');
+
+    expect(result.name).toBe('Fred Again\uFFFD');
+    expect(result.genres).toEqual(['uk garage']);
+  });
+
+  it('searchArtists strips NUL and lone surrogates from every item', async () => {
+    const searchBody: SpotifySearchResponse = {
+      artists: {
+        items: [makeRawArtist({ name: '\uDC00Skrillex\u0000', genres: ['dub\u0000step'] })],
+        total: 1,
+        limit: 10,
+        offset: 0,
+      },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(tokenBody))
+      .mockResolvedValueOnce(jsonResponse(searchBody));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { searchArtists } = await loadAdapter();
+    const [result] = await searchArtists('skrillex');
+
+    expect(result!.name).toBe('\uFFFDSkrillex');
+    expect(result!.genres).toEqual(['dubstep']);
+  });
+
+  // A4
+  it('rejects with JsonTooDeepError for a response nested past the depth cap', async () => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < MAX_JSON_DEPTH + 5; i++) deep = [deep];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(tokenBody))
+      .mockResolvedValueOnce(jsonResponse({ ...makeRawArtist(), deep }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getArtist } = await loadAdapter();
+
+    await expect(getArtist('artist-1')).rejects.toMatchObject({ name: 'JsonTooDeepError' });
   });
 });

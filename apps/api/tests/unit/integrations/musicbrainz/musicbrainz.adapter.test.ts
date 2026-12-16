@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MusicBrainzBrowseResponse } from '../../../../src/integrations/musicbrainz/musicbrainz.types';
+import { MAX_JSON_DEPTH } from '../../../../src/integrations/sanitize';
 
 function jsonResponse(body: unknown, opts: { status?: number } = {}): Response {
   const status = opts.status ?? 200;
@@ -13,7 +14,7 @@ function jsonResponse(body: unknown, opts: { status?: number } = {}): Response {
 const foundResponse: MusicBrainzBrowseResponse = {
   artists: [
     {
-      id: 'mbid-1',
+      id: '123e4567-e89b-12d3-a456-426614174000',
       name: 'Fred Again',
       disambiguation: 'UK producer',
       type: 'Person',
@@ -47,7 +48,7 @@ describe('musicbrainz adapter', () => {
     const result = await lookupBySpotifyId('spotify-id-1');
 
     expect(result).toEqual({
-      mbid: 'mbid-1',
+      mbid: '123e4567-e89b-12d3-a456-426614174000',
       name: 'Fred Again',
       disambiguation: 'UK producer',
       type: 'Person',
@@ -121,6 +122,64 @@ describe('musicbrainz adapter', () => {
     const result = await resultPromise;
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(result?.mbid).toBe('mbid-1');
+    expect(result?.mbid).toBe('123e4567-e89b-12d3-a456-426614174000');
+  });
+
+  // A3
+  it('strips NUL and lone surrogates from the result', async () => {
+    const body: MusicBrainzBrowseResponse = {
+      artists: [
+        {
+          id: '123e4567-e89b-12d3-a456-426614174000',
+          name: 'Fred\u0000 Again',
+          disambiguation: 'UK\uD800 producer',
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse(body)));
+
+    const { lookupBySpotifyId } = await loadAdapter();
+    const result = await lookupBySpotifyId('spotify-id-1');
+
+    expect(result).toMatchObject({ name: 'Fred Again', disambiguation: 'UK\uFFFD producer' });
+  });
+
+  it('returns null when the artist id is not a uuid', async () => {
+    const body: MusicBrainzBrowseResponse = { artists: [{ id: 'not-a-uuid', name: 'Fred Again' }] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse(body)));
+
+    const { lookupBySpotifyId } = await loadAdapter();
+
+    expect(await lookupBySpotifyId('spotify-id-1')).toBeNull();
+  });
+
+  it('lower-cases the artist id', async () => {
+    const mbid = '123e4567-e89b-12d3-a456-426614174000';
+    const body: MusicBrainzBrowseResponse = {
+      artists: [{ id: mbid.toUpperCase(), name: 'Fred Again' }],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse(body)));
+
+    const { lookupBySpotifyId } = await loadAdapter();
+
+    expect((await lookupBySpotifyId('spotify-id-1'))?.mbid).toBe(mbid);
+  });
+
+  // A4
+  it('returns null for a response nested past the depth cap', async () => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < MAX_JSON_DEPTH + 5; i++) deep = [deep];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        jsonResponse({
+          artists: [{ id: '123e4567-e89b-12d3-a456-426614174000', name: 'a', deep }],
+        }),
+      ),
+    );
+
+    const { lookupBySpotifyId } = await loadAdapter();
+
+    expect(await lookupBySpotifyId('spotify-id-1')).toBeNull();
   });
 });
