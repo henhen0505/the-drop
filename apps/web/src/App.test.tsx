@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -36,6 +36,13 @@ function renderAt(path: string) {
 describe('App routing', () => {
   let refreshMock: MockAdapter;
   let apiMock: MockAdapter;
+
+  // The guide pages are lazy routes, and their first import transforms the guide registry.
+  // Under a full parallel turbo run that took over the 1 s findBy wait. Import them here,
+  // so the routes resolve from the module cache and the tests don't race the transform.
+  beforeAll(async () => {
+    await Promise.all([import('./pages/Guides'), import('./pages/GuidePage')]);
+  }, 30_000);
 
   beforeEach(() => {
     refreshMock = new MockAdapter(sessionClient);
