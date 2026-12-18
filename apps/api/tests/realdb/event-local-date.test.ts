@@ -6,6 +6,9 @@ import { eventLocalDate } from '../../src/modules/notifications/notification-key
 // to_char(starts_at AT TIME ZONE timezone, 'YYYY-MM-DD') must give the same date for IANA zones,
 // including across DST, given the same tzdata version on both sides, or the re-keyed EVENT_TOMORROW
 // rows would not match the keys the scan builds.
+//
+// Canonical names only: Debian 13's tzdata, which the postgres:16 image uses, moved legacy aliases
+// such as Asia/Calcutta into tzdata-legacy, so Postgres there doesn't know them.
 
 const ZONES = [
   'America/New_York',
@@ -13,7 +16,7 @@ const ZONES = [
   'America/Chicago',
   'Europe/London',
   'Asia/Tokyo',
-  'Asia/Calcutta',
+  'Asia/Kolkata',
   'Australia/Lord_Howe',
   'Etc/GMT+5',
   'UTC',
