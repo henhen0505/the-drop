@@ -1,4 +1,4 @@
-export { processIncomingEvent, processPendingBatch } from './processor';
+export { DedupDrainStoppedError, drainPending, processIncomingEvent } from './processor';
 export { getDedupSettings, DEDUP_WEIGHTS } from './config';
 export type {
   DedupResult,

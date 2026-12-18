@@ -83,10 +83,16 @@ export interface SourceRecord {
 
 export interface DedupResult {
   incomingId: string;
-  status: 'PROCESSED' | 'FAILED' | 'SKIPPED';
+  /** DEFERRED: a lock or timeout error that may clear. The row stays PENDING and a later run retries it. */
+  status: 'PROCESSED' | 'FAILED' | 'SKIPPED' | 'DEFERRED';
   decision: MatchDecision | null;
   reason: DecisionReason | null;
   matchedEventId: string | null;
   score: number | null;
+  /** FAILED: the error message. DEFERRED: the SQLSTATE, or 'pool_timeout'. */
   error?: string;
+  /** DEFERRED only: the raw error behind it. Kept in-process for logs and the drain's stop error; never stored. */
+  deferredBy?: unknown;
+  /** Attempts repeated after a lock conflict before the final outcome. */
+  retries?: number;
 }

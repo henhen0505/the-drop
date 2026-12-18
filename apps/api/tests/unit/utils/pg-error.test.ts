@@ -6,6 +6,9 @@ import {
   isDeadlockDetected,
   isForeignKeyViolation,
   isUniqueViolation,
+  dbUnavailableReason,
+  isPoolTimeout,
+  isQueryCanceled,
   pgErrorCode,
 } from '../../../src/utils/pg-error';
 
@@ -111,5 +114,60 @@ describe('pgErrorConstraint', () => {
     const loop: { cause?: unknown } = {};
     loop.cause = loop;
     expect(pgErrorConstraint(loop)).toBeUndefined();
+  });
+});
+
+describe('isQueryCanceled', () => {
+  it('matches 57014 at the root and under a DrizzleQueryError', () => {
+    expect(isQueryCanceled(withCode('57014'))).toBe(true);
+    expect(isQueryCanceled(new DrizzleQueryError('q', [], withCode('57014')))).toBe(true);
+    expect(isQueryCanceled(withCode('55P03'))).toBe(false);
+    expect(isQueryCanceled(new Error('canceling statement due to statement timeout'))).toBe(false);
+  });
+});
+
+describe('isPoolTimeout', () => {
+  const acquire = new Error('timeout exceeded when trying to connect');
+  const connect = new Error('Connection terminated due to connection timeout');
+
+  it("matches pg-pool's two timeout messages at the root (the db.transaction path)", () => {
+    expect(isPoolTimeout(acquire)).toBe(true);
+    expect(isPoolTimeout(connect)).toBe(true);
+  });
+
+  it('matches them under a DrizzleQueryError cause (the db.execute path)', () => {
+    expect(isPoolTimeout(new DrizzleQueryError('select ...', ['p'], acquire))).toBe(true);
+    expect(isPoolTimeout(new DrizzleQueryError('select ...', ['p'], connect))).toBe(true);
+  });
+
+  it('matches nothing else', () => {
+    expect(isPoolTimeout(new Error('timeout exceeded'))).toBe(false);
+    expect(isPoolTimeout(new Error('connection timeout'))).toBe(false);
+    expect(isPoolTimeout(new Error('Connection terminated unexpectedly'))).toBe(false);
+    expect(isPoolTimeout(withCode('57014'))).toBe(false);
+    expect(isPoolTimeout('timeout exceeded when trying to connect')).toBe(false);
+    expect(isPoolTimeout(undefined)).toBe(false);
+  });
+
+  it('survives a cause cycle', () => {
+    const a: { cause?: unknown } = {};
+    a.cause = a;
+    expect(isPoolTimeout(a)).toBe(false);
+  });
+});
+
+describe('dbUnavailableReason', () => {
+  it('names the three timeout shapes and nothing else', () => {
+    expect(dbUnavailableReason(withCode('55P03'))).toBe('lock_timeout');
+    expect(dbUnavailableReason(new DrizzleQueryError('q', [], withCode('55P03')))).toBe(
+      'lock_timeout',
+    );
+    expect(dbUnavailableReason(withCode('57014'))).toBe('statement_timeout');
+    expect(dbUnavailableReason(new Error('timeout exceeded when trying to connect'))).toBe(
+      'pool_timeout',
+    );
+    expect(dbUnavailableReason(withCode('40P01'))).toBeUndefined();
+    expect(dbUnavailableReason(withCode('23505'))).toBeUndefined();
+    expect(dbUnavailableReason(new Error('boom'))).toBeUndefined();
   });
 });

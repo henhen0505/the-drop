@@ -60,3 +60,53 @@ export function isDeadlockDetected(err: unknown): boolean {
 export function isLockTimeout(err: unknown): boolean {
   return pgErrorCode(err) === '55P03';
 }
+
+/** 57014: the statement was cancelled, here by statement_timeout. */
+export function isQueryCanceled(err: unknown): boolean {
+  return pgErrorCode(err) === '57014';
+}
+
+// pg-pool sets no code on these two errors, so they can only be recognised by message. The texts
+// are pg-pool's own (the pool is pinned by the lockfile) and a realdb test runs them against the
+// real pool, so a rewording turns CI red.
+const POOL_TIMEOUT_MESSAGES = new Set([
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+
+/**
+ * True when pg-pool gave up waiting for a free client or for a new connection to open
+ * (connectionTimeoutMillis). `db.execute` wraps it in a DrizzleQueryError and `db.transaction`
+ * throws it bare, so the cause chain is walked like pgErrorCode's.
+ */
+export function isPoolTimeout(err: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) return false;
+    seen.add(current);
+    const { message, cause } = current as { message?: unknown; cause?: unknown };
+    if (
+      current instanceof Error &&
+      typeof message === 'string' &&
+      POOL_TIMEOUT_MESSAGES.has(message)
+    ) {
+      return true;
+    }
+    current = cause;
+  }
+  return false;
+}
+
+export type DbUnavailableReason = 'lock_timeout' | 'statement_timeout' | 'pool_timeout';
+
+/**
+ * Why the database could not serve a request in time, or undefined for any other error. These
+ * are the errors the pool's timeouts produce; callers answer them with a 503 instead of a 500.
+ */
+export function dbUnavailableReason(err: unknown): DbUnavailableReason | undefined {
+  if (isLockTimeout(err)) return 'lock_timeout';
+  if (isQueryCanceled(err)) return 'statement_timeout';
+  if (isPoolTimeout(err)) return 'pool_timeout';
+  return undefined;
+}

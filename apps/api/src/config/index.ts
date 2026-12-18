@@ -8,6 +8,18 @@ const booleanFlag = z
   .default('false')
   .transform((v) => v === 'true');
 
+// Connection parameters db/client.ts owns. `options` can carry the startup ones as `-c name=value`,
+// and query_timeout would turn on pg's client-side timeout, which leaves the query running on a
+// connection that goes back to the pool.
+const POOL_STARTUP_PARAMS = [
+  'lock_timeout',
+  'statement_timeout',
+  'idle_in_transaction_session_timeout',
+  'application_name',
+  'options',
+  'query_timeout',
+] as const;
+
 /**
  * Env var schema. Validated once at process startup so misconfiguration
  * fails loudly before the server accepts traffic, rather than surfacing
@@ -23,6 +35,20 @@ const envSchema = z
       .min(1, 'DATABASE_URL is required')
       .url('DATABASE_URL must be a valid connection string'),
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+    // Postgres timeouts for the app pool (db/client.ts), in milliseconds. The minimums reject 0, which
+    // would switch the setting off in Postgres, and a value typed in seconds. A lock wait must end in
+    // 55P03, so the statement timeout has to exceed the lock timeout (refine below).
+    DB_LOCK_TIMEOUT_MS: z.coerce.number().int().min(4_000).max(60_000).default(5_000),
+    // Above 30 s a statement outlives CloudFront's origin timeout. The range allows it as an
+    // incident lever only; a job that needs a long statement sets its own SET LOCAL.
+    DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(600_000).default(15_000),
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(10_000)
+      .max(3_600_000)
+      .default(60_000),
+    DB_POOL_ACQUIRE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
     // HMAC and HKDF input for the login throttle's bucket keys and device cookies. Required when
     // deployed; elsewhere an absent one becomes a per-process random secret. The PREVIOUS one is set
     // only during a rotation. Messages name the variable and never print a value.
@@ -74,6 +100,30 @@ const envSchema = z
   .refine((e) => e.DEDUP_REVIEW_THRESHOLD < e.DEDUP_AUTO_MERGE_THRESHOLD, {
     message: 'DEDUP_REVIEW_THRESHOLD must be lower than DEDUP_AUTO_MERGE_THRESHOLD',
     path: ['DEDUP_REVIEW_THRESHOLD'],
+  })
+  .refine((e) => e.DB_STATEMENT_TIMEOUT_MS >= e.DB_LOCK_TIMEOUT_MS + 1_000, {
+    message:
+      'DB_STATEMENT_TIMEOUT_MS must be at least DB_LOCK_TIMEOUT_MS + 1000, so a lock wait ends in a lock timeout and not a statement timeout',
+    path: ['DB_STATEMENT_TIMEOUT_MS'],
+  })
+  // pg lets query parameters in the connection string override the Pool's own timeouts, which would
+  // switch them off (or set them to 0) without any sign. The message names the parameter, never the URL.
+  .superRefine((e, ctx) => {
+    let keys: string[];
+    try {
+      keys = [...new URL(e.DATABASE_URL).searchParams.keys()].map((k) => k.toLowerCase());
+    } catch {
+      return; // the url() check above already reported it
+    }
+    for (const reserved of POOL_STARTUP_PARAMS) {
+      if (keys.includes(reserved)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `DATABASE_URL must not set the ${reserved} query parameter; db/client.ts owns the pool's settings`,
+          path: ['DATABASE_URL'],
+        });
+      }
+    }
   })
   // Dev-only flags must never be on in a deployed environment. "Deployed" is NODE_ENV=production
   // or an SSM prefix (same truthiness as server.ts, so '' is unset). Messages name the flag only.
@@ -203,6 +253,10 @@ export const config = {
   isTest: env.NODE_ENV === 'test',
   database: {
     url: env.DATABASE_URL,
+    lockTimeoutMs: env.DB_LOCK_TIMEOUT_MS,
+    statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
+    idleInTransactionTimeoutMs: env.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    poolAcquireTimeoutMs: env.DB_POOL_ACQUIRE_TIMEOUT_MS,
   },
   frontendUrl: env.FRONTEND_URL,
   // Read by createApp() at call time, not at import, so a test can flip it before creating an app.

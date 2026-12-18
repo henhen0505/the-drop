@@ -3,13 +3,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../src/db/client', () => ({ db: { select: vi.fn(), insert: vi.fn() } }));
 vi.mock('../../../../src/integrations/ticketmaster', () => ({ fetchAllEvents: vi.fn() }));
-vi.mock('../../../../src/dedup/processor', () => ({ processPendingBatch: vi.fn() }));
+vi.mock('../../../../src/dedup/processor', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/dedup/processor')>()),
+  drainPending: vi.fn(),
+}));
 
 import { db } from '../../../../src/db/client';
 import { syncStatus } from '../../../../src/db/schema/admin';
 import { incomingEvents } from '../../../../src/db/schema/event-sources';
 import { fetchAllEvents } from '../../../../src/integrations/ticketmaster';
-import { processPendingBatch } from '../../../../src/dedup/processor';
+import {
+  DedupDrainStoppedError,
+  drainPending,
+  type DrainTally,
+} from '../../../../src/dedup/processor';
 import { MAX_JSON_DEPTH } from '../../../../src/integrations/sanitize';
 import { logger } from '../../../../src/utils/logger';
 import {
@@ -19,6 +26,22 @@ import {
 } from '../../../../src/modules/admin/sync.service';
 import { fakeChain, insertsInto, stepArg } from '../../../helpers/fake-db';
 import type { RecordedOp } from '../../../helpers/fake-db';
+
+/** Scripts the drain: it adds `counts` to the tally it is handed, the way the real one does as it goes. */
+function drains(
+  counts: Partial<Omit<DrainTally, 'deferredByCode'>> & { codes?: Record<string, number> } = {},
+): void {
+  vi.mocked(drainPending).mockImplementation(async (_batchSize, tally) => {
+    const t = tally!;
+    t.processed += counts.processed ?? 0;
+    t.failed += counts.failed ?? 0;
+    t.skipped += counts.skipped ?? 0;
+    t.deferred += counts.deferred ?? 0;
+    t.retries += counts.retries ?? 0;
+    for (const [code, n] of Object.entries(counts.codes ?? {})) t.deferredByCode.set(code, n);
+    return t;
+  });
+}
 
 /** Next queued result, or [] when the queue is empty. A queued Error is thrown when the chain is awaited. */
 function nextResult(queue: unknown[]): unknown {
@@ -85,9 +108,7 @@ describe('syncTicketmaster', () => {
       stateCode === TM_TARGET_STATES[0] ? [rawEvent('tm-1'), rawEvent('tm-2')] : [],
     );
     const ops = queueDb([[], []]);
-    vi.mocked(processPendingBatch)
-      .mockResolvedValueOnce({ processed: 2, failed: 0, skipped: 0 })
-      .mockResolvedValueOnce({ processed: 0, failed: 0, skipped: 0 });
+    drains({ processed: 2 });
 
     const result = await syncTicketmaster();
 
@@ -96,6 +117,7 @@ describe('syncTicketmaster', () => {
       eventsProcessed: 2,
       eventsFailed: 0,
       eventsSkipped: 0,
+      eventsDeferred: 0,
       eventsRejected: 0,
       eventsSanitized: 0,
     });
@@ -123,7 +145,7 @@ describe('syncTicketmaster', () => {
       stateCode === TM_TARGET_STATES[0] ? [rawEvent('tm-dup')] : [],
     );
     const ops = queueDb([[{ id: 'existing-pending' }]]);
-    vi.mocked(processPendingBatch).mockResolvedValueOnce({ processed: 0, failed: 0, skipped: 0 });
+    drains();
 
     const result = await syncTicketmaster();
 
@@ -132,6 +154,7 @@ describe('syncTicketmaster', () => {
       eventsProcessed: 0,
       eventsFailed: 0,
       eventsSkipped: 1,
+      eventsDeferred: 0,
       eventsRejected: 0,
       eventsSanitized: 0,
     });
@@ -141,7 +164,7 @@ describe('syncTicketmaster', () => {
   it('handles an empty result set across every state', async () => {
     vi.mocked(fetchAllEvents).mockResolvedValue([]);
     const ops = queueDb([]);
-    vi.mocked(processPendingBatch).mockResolvedValueOnce({ processed: 0, failed: 0, skipped: 0 });
+    drains();
 
     const result = await syncTicketmaster();
 
@@ -150,6 +173,7 @@ describe('syncTicketmaster', () => {
       eventsProcessed: 0,
       eventsFailed: 0,
       eventsSkipped: 0,
+      eventsDeferred: 0,
       eventsRejected: 0,
       eventsSanitized: 0,
     });
@@ -176,12 +200,12 @@ describe('syncTicketmaster', () => {
       sourceType: 'TICKETMASTER',
       lastError: 'Ticketmaster API error: 500 on events.json',
     });
-    expect(processPendingBatch).not.toHaveBeenCalled();
+    expect(drainPending).not.toHaveBeenCalled();
   });
 
   describe('poison records', () => {
     function drainOnce(): void {
-      vi.mocked(processPendingBatch).mockResolvedValue({ processed: 0, failed: 0, skipped: 0 });
+      drains();
     }
 
     // S1
@@ -194,7 +218,7 @@ describe('syncTicketmaster', () => {
 
       expect(result).toMatchObject({ eventsStaged: 1, eventsRejected: 1, eventsSkipped: 0 });
       expect(insertsInto(ops, incomingEvents)).toHaveLength(2);
-      expect(processPendingBatch).toHaveBeenCalled();
+      expect(drainPending).toHaveBeenCalled();
       const [success] = statusValues(ops);
       expect(success).toMatchObject({ eventsSynced: 1 });
       expect(success!.lastSuccessAt).toBeInstanceOf(Date);
@@ -222,7 +246,7 @@ describe('syncTicketmaster', () => {
       await expect(syncTicketmaster()).rejects.toBeInstanceOf(DrizzleQueryError);
 
       expect(insertsInto(ops, incomingEvents)).toHaveLength(2);
-      expect(processPendingBatch).not.toHaveBeenCalled();
+      expect(drainPending).not.toHaveBeenCalled();
       const [failure] = statusValues(ops);
       expect(failure!.lastError).toBe('Database error (ECONNREFUSED) during Ticketmaster sync');
       expect(failure!.lastSuccessAt).toBeUndefined();
@@ -237,7 +261,7 @@ describe('syncTicketmaster', () => {
         'All 2 Ticketmaster records were rejected at staging',
       );
 
-      expect(processPendingBatch).not.toHaveBeenCalled();
+      expect(drainPending).not.toHaveBeenCalled();
       const rows = statusValues(ops);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
@@ -373,7 +397,7 @@ describe('syncTicketmaster', () => {
       const result = await syncTicketmaster();
 
       expect(result).toMatchObject({ eventsSkipped: 2, eventsRejected: 1, eventsStaged: 0 });
-      expect(processPendingBatch).toHaveBeenCalled();
+      expect(drainPending).toHaveBeenCalled();
       expect(statusValues(ops)[0]!.lastSuccessAt).toBeInstanceOf(Date);
     });
 
@@ -396,6 +420,114 @@ describe('syncTicketmaster', () => {
       expect(set.set.lastError).toBe('Succeeded; 1 of 3 records rejected at staging (22P02: 1)');
     });
 
+    it('adds a payload-free deferral note to last_error when the drain deferred rows', async () => {
+      fetchOnlyFirstState([rawEvent('a')]);
+      const ops = queueDb([[]]);
+      drains({ processed: 1, deferred: 3, retries: 4, codes: { '57014': 2, '55P03': 1 } });
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+
+      const result = await syncTicketmaster();
+
+      expect(result).toMatchObject({ eventsProcessed: 1, eventsDeferred: 3 });
+      const [success] = statusValues(ops);
+      expect(success!.lastError).toBe(
+        'Succeeded; 3 records deferred in the drain (57014: 2, 55P03: 1)',
+      );
+      expect(success!.lastSuccessAt).toBeInstanceOf(Date);
+      expect(info.mock.calls[0]![0]).toMatchObject({
+        eventsDeferred: 3,
+        dedupRetries: 4,
+        deferredByCode: { '57014': 2, '55P03': 1 },
+      });
+    });
+
+    it('combines the deferral note with the rejection note', async () => {
+      fetchOnlyFirstState([rawEvent('a'), rawEvent('bad')]);
+      const ops = queueDb([], [[], drizzleError('22P02')]);
+      drains({ deferred: 2, codes: { pool_timeout: 2 } });
+
+      await syncTicketmaster();
+
+      expect(statusValues(ops)[0]!.lastError).toBe(
+        'Succeeded; 1 of 2 records rejected at staging (22P02: 1); 2 records deferred in the drain (pool_timeout: 2)',
+      );
+    });
+
+    it('leaves last_error null when nothing was rejected or deferred', async () => {
+      fetchOnlyFirstState([rawEvent('a')]);
+      const ops = queueDb([[]]);
+      drains({ processed: 1 });
+
+      await syncTicketmaster();
+
+      expect(statusValues(ops)[0]!.lastError).toBeNull();
+    });
+
+    it('records the drain-stopped failure by SQLSTATE, with the counts so far in the log', async () => {
+      fetchOnlyFirstState([rawEvent('a')]);
+      const ops = queueDb([[]]);
+      const cause = Object.assign(new Error('pg: row (MARKER-PAYLOAD) conflicts'), {
+        code: '55P03',
+      });
+      vi.mocked(drainPending).mockImplementation(async (_size, tally) => {
+        tally!.processed = 5;
+        tally!.deferred = 3;
+        tally!.retries = 4;
+        tally!.deferredByCode.set('55P03', 3);
+        throw new DedupDrainStoppedError(cause);
+      });
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+      await expect(syncTicketmaster()).rejects.toBeInstanceOf(DedupDrainStoppedError);
+
+      expect(statusValues(ops)[0]!.lastError).toBe(
+        'Database error (55P03) during Ticketmaster sync',
+      );
+      expect(error.mock.calls[0]![1]).toBe('Ticketmaster sync failed');
+      expect(error.mock.calls[0]![0]).toMatchObject({
+        eventsProcessed: 5,
+        eventsDeferred: 3,
+        dedupRetries: 4,
+        deferredByCode: { '55P03': 3 },
+      });
+    });
+
+    it.each([
+      ['a bare pool timeout', () => new Error('timeout exceeded when trying to connect')],
+      [
+        'a wrapped pool timeout',
+        () =>
+          new DrizzleQueryError(
+            'insert into "incoming_events" values ($1)',
+            ['MARKER-PAYLOAD'],
+            new Error('Connection terminated due to connection timeout'),
+          ),
+      ],
+    ])('writes a payload-free pool-timeout message when staging hits %s', async (_name, make) => {
+      fetchOnlyFirstState([rawEvent('a')]);
+      const ops = queueDb([], [make()]);
+
+      await expect(syncTicketmaster()).rejects.toThrow();
+
+      expect(statusValues(ops)[0]!.lastError).toBe(
+        'Database pool timeout during Ticketmaster sync',
+      );
+    });
+
+    it('writes the pool-timeout message when the drain stops on one', async () => {
+      fetchOnlyFirstState([rawEvent('a')]);
+      const ops = queueDb([[]]);
+      vi.mocked(drainPending).mockRejectedValue(
+        new DedupDrainStoppedError(new Error('timeout exceeded when trying to connect')),
+      );
+
+      await expect(syncTicketmaster()).rejects.toBeInstanceOf(DedupDrainStoppedError);
+
+      expect(statusValues(ops)[0]!.lastError).toBe(
+        'Database pool timeout during Ticketmaster sync',
+      );
+    });
+
     it.each(['22001', '22021', '54000', '54001'])(
       'rejects the record on SQLSTATE %s',
       async (code) => {
@@ -414,7 +546,7 @@ describe('syncTicketmaster', () => {
         queueDb([], [drizzleError(code)]);
 
         await expect(syncTicketmaster()).rejects.toBeInstanceOf(DrizzleQueryError);
-        expect(processPendingBatch).not.toHaveBeenCalled();
+        expect(drainPending).not.toHaveBeenCalled();
       },
     );
 

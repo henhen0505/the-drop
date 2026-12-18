@@ -4,10 +4,10 @@ import { syncStatus } from '../../db/schema/admin';
 import { incomingEvents } from '../../db/schema/event-sources';
 import { fetchAllEvents } from '../../integrations/ticketmaster';
 import { JsonTooDeepError, sanitizeJson, sanitizeText } from '../../integrations/sanitize';
-import { processPendingBatch } from '../../dedup/processor';
+import { drainPending, newDrainTally } from '../../dedup/processor';
 import { takeGeoCounters } from '../../dedup/venue-matcher';
 import { logger } from '../../utils/logger';
-import { pgErrorCode } from '../../utils/pg-error';
+import { isPoolTimeout, pgErrorCode } from '../../utils/pg-error';
 
 // Iterating a fixed list of states (instead of one nationwide query) works around Discovery v2's
 // page * size < 1000 truncation ceiling per query. Easy to extend as coverage grows.
@@ -34,6 +34,8 @@ export interface SyncResult {
   eventsProcessed: number;
   eventsFailed: number;
   eventsSkipped: number;
+  /** Staged records the drain left PENDING after a lock conflict or timeout; a later run retries them. */
+  eventsDeferred: number;
   /** Records the staging step refused as bad data (see recordRejection) and skipped. */
   eventsRejected: number;
   /** Staged records whose stored copy differs from what Ticketmaster sent (NUL or lone surrogate fixed). */
@@ -120,6 +122,7 @@ function recordRejection(err: unknown): string | undefined {
 function failureMessage(err: unknown): string {
   const sqlState = pgErrorCode(err);
   if (sqlState) return `Database error (${sqlState}) during Ticketmaster sync`;
+  if (isPoolTimeout(err)) return 'Database pool timeout during Ticketmaster sync';
   if (err instanceof DrizzleQueryError) {
     const causeCode = (err.cause as { code?: unknown } | undefined)?.code;
     if (typeof causeCode === 'string' && /^[A-Z0-9_]{1,32}$/.test(causeCode)) {
@@ -132,7 +135,9 @@ function failureMessage(err: unknown): string {
 
 /**
  * Pulls Ticketmaster's Music listings for the next 30 days across the target states, stages each
- * as a PENDING incoming_events row, then drains the dedup pipeline until nothing is left pending.
+ * as a PENDING incoming_events row, then drains the dedup pipeline until nothing is left to try
+ * (drainPending: a record that hits a lock conflict or timeout is deferred to a later run, and a
+ * streak of deferrals stops the drain).
  * The sync_status row is upserted regardless of outcome; a failure is re-thrown after that write so
  * the caller's own error handling still sees it.
  *
@@ -148,6 +153,7 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     eventsProcessed: 0,
     eventsFailed: 0,
     eventsSkipped: 0,
+    eventsDeferred: 0,
     eventsRejected: 0,
     eventsSanitized: 0,
   };
@@ -166,6 +172,7 @@ export async function syncTicketmaster(): Promise<SyncResult> {
     }
   };
 
+  const drain = newDrainTally();
   takeGeoCounters(); // discard anything left over from a previous run
 
   try {
@@ -207,30 +214,55 @@ export async function syncTicketmaster(): Promise<SyncResult> {
       throw new Error(`All ${fetched} Ticketmaster records were rejected at staging (${reasons})`);
     }
 
-    for (;;) {
-      const batch = await processPendingBatch(BATCH_SIZE);
-      result.eventsProcessed += batch.processed;
-      result.eventsFailed += batch.failed;
-      if (batch.processed + batch.failed + batch.skipped === 0) break;
+    try {
+      await drainPending(BATCH_SIZE, drain);
+    } finally {
+      // Also when the drain stops with an error, so the failure log carries what was done.
+      result.eventsProcessed = drain.processed;
+      result.eventsFailed = drain.failed;
+      result.eventsDeferred = drain.deferred;
     }
 
     // PT-a: the Ticketmaster zone/coordinate field paths are unverified. If tmRecordsMissingGeo is close
     // to the number of Ticketmaster records processed, the paths are wrong (follow-up: confirm against
     // the first live sync); the extractor treats a missing path as null, so nothing else fails.
+    // dedupRetries counts repeated attempts: venue-matcher's geo counters count a retried attempt twice.
     logger.info(
-      { ...takeGeoCounters(), ...result, rejectedByReason: Object.fromEntries(rejectedByReason) },
+      {
+        ...takeGeoCounters(),
+        ...result,
+        dedupRetries: drain.retries,
+        rejectedByReason: Object.fromEntries(rejectedByReason),
+        deferredByCode: Object.fromEntries(drain.deferredByCode),
+      },
       'Ticketmaster sync summary',
     );
 
-    const note =
-      result.eventsRejected > 0
-        ? `Succeeded; ${result.eventsRejected} of ${fetched} records rejected at staging (${reasons})`
-        : null;
+    // A deferred row isn't lost, but one deferred on every run would otherwise never show anywhere.
+    const noteParts: string[] = [];
+    if (result.eventsRejected > 0) {
+      noteParts.push(
+        `${result.eventsRejected} of ${fetched} records rejected at staging (${reasons})`,
+      );
+    }
+    if (result.eventsDeferred > 0) {
+      const codes = [...drain.deferredByCode]
+        .map(([code, count]) => `${code}: ${count}`)
+        .join(', ');
+      noteParts.push(`${result.eventsDeferred} records deferred in the drain (${codes})`);
+    }
+    const note = noteParts.length > 0 ? `Succeeded; ${noteParts.join('; ')}` : null;
     await recordSuccess(result.eventsStaged, note);
     return result;
   } catch (err) {
     logger.error(
-      { err, ...result, rejectedByReason: Object.fromEntries(rejectedByReason) },
+      {
+        err,
+        ...result,
+        dedupRetries: drain.retries,
+        rejectedByReason: Object.fromEntries(rejectedByReason),
+        deferredByCode: Object.fromEntries(drain.deferredByCode),
+      },
       'Ticketmaster sync failed',
     );
     try {

@@ -1,8 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { config } from '../config/index';
+import { poolStats } from '../db/client';
 import { logger } from '../utils/logger';
-import { AppError, LoginThrottledError } from '../utils/errors';
+import { AppError, LoginThrottledError, ServiceUnavailableError } from '../utils/errors';
+import { dbUnavailableReason } from '../utils/pg-error';
 
 interface ErrorEnvelope {
   error: {
@@ -71,6 +73,27 @@ export function errorHandler(
       res.locals.loginThrottled = true;
     }
     res.status(err.statusCode).json(body);
+    return;
+  }
+
+  // A lock wait, statement or pool acquire that hit its limit (db/client.ts) is a temporary
+  // condition, not a bug: a fixed 503 and no SQL, parameters or driver text in the response.
+  const unavailable = dbUnavailableReason(err);
+  if (unavailable) {
+    logger.warn(
+      {
+        event: 'db_unavailable',
+        reason: unavailable,
+        method: req.method,
+        path: req.path,
+        err,
+        ...(unavailable === 'pool_timeout' ? { pool: poolStats() } : {}),
+      },
+      'Database unavailable',
+    );
+    const { code, message } = new ServiceUnavailableError();
+    const body: ErrorEnvelope = { error: { code, message } };
+    res.status(503).json(body);
     return;
   }
 
