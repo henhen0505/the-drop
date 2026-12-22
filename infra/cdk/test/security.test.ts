@@ -215,6 +215,17 @@ describe('proxy hops and distribution', () => {
     });
   });
 
+  it.each([
+    ['prod', prod],
+    ['dev', dev],
+  ] as const)('C15: %s container gets AWS_REGION from the stack region', (_name, s) => {
+    // The SDK clients read the region only from AWS_REGION. The stack names no region, so the
+    // value is the pseudo-parameter and CloudFormation resolves it to the deploy region.
+    expect(option(s, 'aws:elasticbeanstalk:application:environment', 'AWS_REGION')).toEqual([
+      { Ref: 'AWS::Region' },
+    ]);
+  });
+
   it('C10: prod distribution has IPv6 off', () => {
     const config = distributions(prod)[0]!.Properties.DistributionConfig;
     expect(config.IPV6Enabled).toBe(false);

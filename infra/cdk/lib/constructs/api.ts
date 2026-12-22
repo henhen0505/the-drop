@@ -79,7 +79,7 @@ export class ApiConstruct extends Construct {
       // Verify the current stack name with `aws elasticbeanstalk
       // list-available-solution-stacks` before deploying -- these strings
       // are periodically retired by AWS.
-      solutionStackName: '64bit Amazon Linux 2023 v4.13.9 running Docker',
+      solutionStackName: '64bit Amazon Linux 2023 v4.15.3 running Docker',
       optionSettings: [
         {
           namespace: 'aws:autoscaling:launchconfiguration',
@@ -149,6 +149,13 @@ export class ApiConstruct extends Construct {
           namespace: 'aws:elasticbeanstalk:application:environment',
           optionName: 'PORT',
           value: '3000',
+        },
+        {
+          // The SSM and SQS clients (new SSMClient({})) read the region only from AWS_REGION; they
+          // do not fall back to instance metadata, so a container without it dies at boot.
+          namespace: 'aws:elasticbeanstalk:application:environment',
+          optionName: 'AWS_REGION',
+          value: Stack.of(this).region,
         },
         // Secret values are NOT resolved into environment variables here:
         // CloudFormation only permits {{resolve:ssm-secure:...}} dynamic

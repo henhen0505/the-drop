@@ -12,8 +12,9 @@ if (envName !== 'dev' && envName !== 'prod') {
 // Deliberately environment-agnostic (no account/region): CDK falls back to
 // CloudFormation pseudo-parameters (Fn::GetAZs, etc.) instead of doing
 // account-specific lookups, so `cdk synth` works without live AWS
-// credentials. Set CDK_DEFAULT_ACCOUNT/REGION (via `cdk bootstrap`) before
-// an actual `cdk deploy`.
+// credentials. The region then comes from the CDK CLI's environment: set AWS_REGION and the
+// profile's region (docs/DEPLOY.md section 1), or it falls back to us-east-1. CDK_DEFAULT_REGION
+// does not steer it.
 new TheDropStack(app, `TheDropStack-${envName}`, {
   envName,
   description: `The Drop -- ${envName} environment`,

@@ -92,6 +92,8 @@ const envSchema = z
     PROMOTER_AUTO_PUBLISH_AFTER: z.coerce.number().int().min(0).default(3),
     // Set by Elastic Beanstalk (see server.ts); declared here only so the dev-flag guard can see it.
     SSM_PARAM_PREFIX: z.string().optional(),
+    // Node's own switch for TLS certificate checks. Declared so a deployed boot can refuse '0'.
+    NODE_TLS_REJECT_UNAUTHORIZED: z.string().optional(),
     // Local-dev conveniences. Each is refused in production and on any SSM-backed (AWS) host.
     LOG_PRETTY: booleanFlag,
     DEV_LOG_RESET_LINKS: booleanFlag,
@@ -123,6 +125,33 @@ const envSchema = z
           path: ['DATABASE_URL'],
         });
       }
+    }
+  })
+  // A deployed API reaches RDS over verified TLS with the pinned CA (db/client.ts). pg merges the
+  // connection string over its `ssl` option, so `?sslmode=require` would replace the pinned CA with
+  // an empty one and `?sslmode=disable` would turn TLS off. Refuse every query string, and the
+  // switch that turns certificate checks off process-wide. Messages never print the URL.
+  .superRefine((e, ctx) => {
+    if (e.NODE_ENV !== 'production' && !e.SSM_PARAM_PREFIX) return;
+    try {
+      if (new URL(e.DATABASE_URL).search !== '') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'DATABASE_URL must not have a query string when NODE_ENV=production or SSM_PARAM_PREFIX is set; TLS settings belong to db/client.ts',
+          path: ['DATABASE_URL'],
+        });
+      }
+    } catch {
+      // the url() check above already reported it
+    }
+    if (e.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'NODE_TLS_REJECT_UNAUTHORIZED=0 is not allowed when NODE_ENV=production or SSM_PARAM_PREFIX is set',
+        path: ['NODE_TLS_REJECT_UNAUTHORIZED'],
+      });
     }
   })
   // Dev-only flags must never be on in a deployed environment. "Deployed" is NODE_ENV=production
@@ -229,6 +258,21 @@ const envSchema = z
 
 export type Env = z.infer<typeof envSchema>;
 
+/**
+ * Thrown for an invalid environment. `paths` are the failing variable names only, so a caller that
+ * must not print the message (server.ts's fatal line: a zod message can echo the rejected value)
+ * can still tell the operator which variables to fix.
+ */
+export class ConfigError extends Error {
+  constructor(
+    message: string,
+    readonly paths: string[],
+  ) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
 function loadEnv(): Env {
   const parsed = envSchema.safeParse(process.env);
 
@@ -238,7 +282,10 @@ function loadEnv(): Env {
       .join('\n');
     // Fail fast: an invalid/missing env var at startup is a boundary
     // violation, not something to limp along with defaults.
-    throw new Error(`Invalid environment configuration:\n${details}`);
+    throw new ConfigError(
+      `Invalid environment configuration:\n${details}`,
+      parsed.error.issues.map((issue) => issue.path.join('.') || '(root)'),
+    );
   }
 
   return parsed.data;
@@ -250,6 +297,9 @@ export const config = {
   env: env.NODE_ENV,
   port: env.PORT,
   isProduction: env.NODE_ENV === 'production',
+  // The one "deployed" test (the same as the dev-flag and secret checks above): the API migrates
+  // the schema at boot and talks to Postgres over verified TLS.
+  deployed: env.NODE_ENV === 'production' || !!env.SSM_PARAM_PREFIX,
   isTest: env.NODE_ENV === 'test',
   database: {
     url: env.DATABASE_URL,

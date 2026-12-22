@@ -32,6 +32,12 @@ COPY --from=deps /app/package.json ./package.json
 COPY --from=builder /app/packages/types/dist ./packages/types/dist
 COPY --from=builder /app/packages/types/package.json ./packages/types/package.json
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+# The boot-time migrator (dist/db/migrate.js) reads the SQL and the journal from dist/db/migrations.
+# The snapshots under meta/ are only for drizzle-kit and stay out.
+COPY --from=builder /app/apps/api/src/db/migrations/*.sql ./apps/api/dist/db/migrations/
+COPY --from=builder /app/apps/api/src/db/migrations/meta/_journal.json ./apps/api/dist/db/migrations/meta/
+# The CA bundle db/client.ts trusts for RDS when deployed. Committed, not fetched at build time.
+COPY --from=builder /app/apps/api/certs/rds-global-bundle.pem ./apps/api/certs/
 # build-info.json is written by the deploy workflow only. The [n] makes it a wildcard, which may
 # match nothing, so a local build without the file still succeeds.
 COPY --from=builder /app/apps/api/package.json /app/apps/api/build-info.jso[n] ./apps/api/

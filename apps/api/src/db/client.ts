@@ -1,4 +1,6 @@
-import { Pool } from 'pg';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Pool, type PoolConfig } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { config } from '../config/index';
 import { logger } from '../utils/logger';
@@ -10,6 +12,35 @@ import * as schema from './schema/index';
  * only its own `tx`) is what keeps this small number from being exhausted by lock waiters.
  */
 export const POOL_MAX = 10;
+
+/**
+ * The AWS RDS global CA bundle, committed in apps/api/certs (see the README there) and copied into
+ * the image beside dist. Resolves to the same place from src (tsx) and dist (the image).
+ */
+const RDS_CA_BUNDLE = path.join(__dirname, '../../certs/rds-global-bundle.pem');
+
+/**
+ * Where the API connects and how: the URL, TCP keepalive and, when deployed, verified TLS. The Pool
+ * below and the boot-time migrator (db/migrate.ts) are both built from it, so neither can reach RDS
+ * in the clear or with a different trust store. Probes keep a connection waiting on a dead or
+ * black-holed server from hanging until TCP gives up; idle pool clients are closed by
+ * idleTimeoutMillis before the first probe anyway.
+ *
+ * Deployed, the bundle is read at import, so a missing file fails boot before any query.
+ * config/index.ts refuses a DATABASE_URL query string there, because pg lets one (sslmode) replace
+ * this `ssl` object.
+ *
+ * Identity and transport only. The pool's timeouts, size and application_name stay on the Pool
+ * call below; the migrator sets its own on its session.
+ */
+export const pgConnectionConfig = {
+  connectionString: config.database.url,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+  ...(config.deployed
+    ? { ssl: { ca: fs.readFileSync(RDS_CA_BUNDLE, 'utf8'), rejectUnauthorized: true } }
+    : {}),
+} satisfies PoolConfig;
 
 /**
  * Shared pg connection pool + Drizzle client. Lazily connects on first
@@ -39,7 +70,7 @@ export const POOL_MAX = 10;
  * the migrator and other tools need their own values.
  */
 export const pool = new Pool({
-  connectionString: config.database.url,
+  ...pgConnectionConfig,
   max: POOL_MAX,
   idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: config.database.poolAcquireTimeoutMs,
@@ -47,10 +78,6 @@ export const pool = new Pool({
   statement_timeout: config.database.statementTimeoutMs,
   idle_in_transaction_session_timeout: config.database.idleInTransactionTimeoutMs,
   application_name: 'the-drop-api',
-  // Probes keep a connection that is waiting on a dead or black-holed server from hanging until
-  // TCP gives up. Idle clients are closed by idleTimeoutMillis before the first probe anyway.
-  keepAlive: true,
-  keepAliveInitialDelayMillis: 10_000,
 });
 
 // A server-side termination (restart, failover, idle_in_transaction_session_timeout) makes the

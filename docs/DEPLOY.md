@@ -1,36 +1,61 @@
 # The Drop: First AWS Deploy Runbook
 
-Last verified on 2026-11-04 against the commit that adds this file. Every
-command and parameter name was checked against the CDK constructs and
-application code at that commit. If the infra code changes, re-verify.
+Last verified on 2026-12-22: this document against the code of the `ws/deploy` branch
+(migrations on boot, RDS TLS, us-east-2), plus three read-only AWS checks: the EB platform
+`64bit Amazon Linux 2023 v4.15.3 running Docker` exists in us-east-2, the CloudFront
+origin-facing prefix list there is `pl-b6a144df`, and the EB CNAME prefix is available. Nothing
+has been deployed yet, so the first-deploy steps below have not been run. If the infra code
+changes, re-verify.
 
 ## 1. Prerequisites
 
-**AWS account.** Henry's personal account. Not the PathPulse account: its
-SCP denies EC2 in us-east-1. Free-tier eligible for the resources this stack
-creates (t3.micro EB instance, db.t3.micro RDS, S3, CloudFront, SQS,
+**AWS account.** Henry's personal account, the "Sign up for AWS (new)"
+project RC. Not the PathPulse account, which is pinned to a region by the same
+kind of SCP and denies EC2 in us-east-1. Free-tier eligible for the resources
+this stack creates (t3.micro EB instance, db.t3.micro RDS, S3, CloudFront, SQS,
 EventBridge).
 
-**AWS CLI v2.** Install from https://aws.amazon.com/cli/ and configure a
-profile with admin-level access (needed for CDK bootstrap and deploy):
+This account type allows only the services on AWS's "Supported AWS services
+for Sign up for AWS (new)" list. Everything this stack uses is on it: EB, RDS,
+EC2 and EC2 Auto Scaling (the instance EB launches), CloudFront (without Lambda@Edge), S3, SQS,
+EventBridge, SSM, CloudFormation, IAM, KMS, ECR and CloudWatch. The one EC2 exception is
+Purchase Capacity Block / Capacity Block Extension, which this stack doesn't use (checked against
+the saved page on 2026-12-22). ACM exportable certificates are not supported,
+which matters for BFD-5.
+
+**AWS CLI v2** (2.32 or later). Install from https://aws.amazon.com/cli/ and
+sign in through the browser. This gives short-lived credentials and needs no
+access keys:
 
 ```bash
-aws configure --profile the-drop
-# Access key, secret key, region, output format
+aws login --profile the-drop
 ```
 
-**Region: us-east-1.** A custom domain on CloudFront needs its ACM
-certificate in us-east-1, so this keeps everything in one region. The deploy
-workflow hardcodes `us-east-1`
-(`.github/workflows/deploy.yml:56`). No CDK code bakes in a region
-(`infra/cdk/bin/cdk.ts:12-16`), but you must set it in your environment so
-CDK and CloudFormation target the same region as the workflow:
+The profile assumes `AccountFullAccessRole`, which CDK bootstrap and deploy
+need. Fallback if `aws login` is unavailable: `aws configure --profile the-drop`
+with an access key.
+
+**Region: us-east-2.** An AWS-managed SCP fixes this account's region at
+us-east-2. Only global services (CloudFront, IAM, ACM, Route 53, STS) work in
+us-east-1. The CloudFront viewer certificate for a future custom domain still
+goes in ACM us-east-1, which the SCP allows. The deploy workflow hardcodes
+`us-east-2` (`.github/workflows/deploy.yml:56`). No CDK code bakes in a region
+(`infra/cdk/bin/cdk.ts:12-16`), so the CDK CLI picks one from your environment: `AWS_REGION`,
+then `AWS_DEFAULT_REGION`, then the profile's region, then instance metadata, and **us-east-1** if
+none is set. `CDK_DEFAULT_REGION` does not steer it (the CLI overwrites it with that result), and
+the AWS CLI ignores it too. Set the region explicitly, both in the shell and on the profile:
 
 ```bash
+aws configure set region us-east-2 --profile the-drop
 export AWS_PROFILE=the-drop
+export AWS_REGION=us-east-2
 export CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-export CDK_DEFAULT_REGION=us-east-1
 ```
+
+Without this, `cdk deploy` and the `aws` commands in this runbook go to us-east-1, where the SCP
+rejects them; the error reads "not bootstrapped" or "not authorized", not "wrong region". Check with
+`aws configure get region`. (`CDK_DEFAULT_ACCOUNT` is only a shell variable here, used by the
+bootstrap command below.)
 
 **Node 24** (matches CI, `.github/workflows/ci.yml:20`, and the API image,
 `apps/api/Dockerfile`). Node 22 also works for the CDK commands.
@@ -45,7 +70,7 @@ npm install -g aws-cdk
 and execution role:
 
 ```bash
-cdk bootstrap aws://$CDK_DEFAULT_ACCOUNT/us-east-1
+cdk bootstrap aws://$CDK_DEFAULT_ACCOUNT/us-east-2
 ```
 
 **CDK dependencies:**
@@ -210,9 +235,9 @@ The resource names below are deterministic, set by CDK constructs.
         "elasticbeanstalk:DescribeEvents"
       ],
       "Resource": [
-        "arn:aws:elasticbeanstalk:us-east-1:*:application/the-drop-api-prod",
-        "arn:aws:elasticbeanstalk:us-east-1:*:environment/the-drop-api-prod/the-drop-api-prod",
-        "arn:aws:elasticbeanstalk:us-east-1:*:applicationversion/the-drop-api-prod/*"
+        "arn:aws:elasticbeanstalk:us-east-2:*:application/the-drop-api-prod",
+        "arn:aws:elasticbeanstalk:us-east-2:*:environment/the-drop-api-prod/the-drop-api-prod",
+        "arn:aws:elasticbeanstalk:us-east-2:*:applicationversion/the-drop-api-prod/*"
       ]
     },
     {
@@ -300,13 +325,14 @@ in section 2a):
 
 1. **Region.** The API security group admits only the CloudFront origin-facing
    prefix list, and the stack carries a region-to-ID mapping for it
-   (`vpc.ts`, currently `us-east-1` and `us-east-2`). In any other region the
+   (`vpc.ts`, currently `us-east-1` and `us-east-2`; this account deploys to
+   `us-east-2`, prefix list `pl-b6a144df`). In any other region the
    deploy fails on purpose rather than opening the group. Confirm the ID and
    the list's size in your deploy region:
 
    ```bash
    aws ec2 describe-managed-prefix-lists \
-     --region REGION \
+     --region us-east-2 \
      --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
      --query "PrefixLists[].{Id:PrefixListId,MaxEntries:MaxEntries}"
    ```
@@ -318,7 +344,7 @@ in section 2a):
 
 2. **Origin hostname.** CloudFront refuses an IP address as an origin, so the
    API environment sets a CNAME prefix (`the-drop-api-prod`, in `api.ts`) and
-   the origin is `the-drop-api-prod.REGION.elasticbeanstalk.com`. Check the
+   the origin is `the-drop-api-prod.us-east-2.elasticbeanstalk.com`. Check the
    name is free:
 
    ```bash
@@ -368,58 +394,77 @@ statement (section 3) with the same ID and rerun its `put-user-policy`.
 
 ### 5b. Database migrations and genre seed
 
-**This is a real gap in the deploy pipeline.** Neither `cdk deploy` nor the
-GitHub Actions workflow runs migrations or seeds. You must run them
-manually, and the database is not reachable from outside the VPC.
+The API applies pending migrations and the genre seed when its container starts, before it
+listens (`apps/api/src/db/migrate.ts`, called from `server.ts` only when deployed). Nothing is run
+by hand and nothing needs access to RDS from outside the VPC: RDS stays in private-isolated
+subnets, and the container reaches it the way it always has.
 
-RDS is in private-isolated subnets (`database.ts:35`,
-`publiclyAccessible: false` at `database.ts:45`). Only the API security
-group can reach it on port 5432 (`vpc.ts:81-85`). There is no NAT gateway
-(`vpc.ts:20-21`), no bastion host, and no VPN.
+- **What runs.** drizzle-orm's migrator applies every journal entry newer than the last applied
+  one, all in one transaction, then the idempotent genre seed. The SQL files and the journal are
+  copied into the image (`dist/db/migrations`, by the Dockerfile). `drizzle-kit` is not in the image.
+- **Lock.** One `pg.Client` holds a session advisory lock (key `7331003`, bigint form) for the whole
+  run, so two containers starting together apply each migration once. A lock held by someone else
+  for more than 120 s fails boot.
+- **Timeouts.** Once it holds the lock, each statement gets a 5 s `lock_timeout` and a 60 s
+  `statement_timeout`. The session ends itself after 60 s idle, so a dead host frees the lock.
+- **TLS.** The connection to RDS is verified TLS against the AWS RDS global CA bundle committed in
+  `apps/api/certs/rds-global-bundle.pem` (RDS PG 16 refuses plaintext by default). `DB_HOST` must be
+  the RDS endpoint name, not an IP, because the certificates carry no IP name. When deployed, config
+  refuses a `DATABASE_URL` with a query string and `NODE_TLS_REJECT_UNAUTHORIZED=0`.
+- **Logs.** The container logs a line with `"event":"migrations"` and an `outcome`: `done` (with
+  `applied`, `total`, `schemaAhead`, `genresInserted`, `ms`), `waiting_for_lock`, `db_unreachable`
+  (a retry) or `failed`. A `failed` line carries `code`, `phase` and `committed`: `committed:false`
+  (`phase` `before_commit`) means the batch rolled back and the database is as it was;
+  `committed:true` (`phase` `committed` or `seed`) means the batch **is applied** and a later step
+  failed. The two need opposite fixes (below). The `committed:false` reading is certain only when `code` is the migration's own SQLSTATE (42xxx, 22xxx, 23xxx, 55P03, 57014). With no `code`, a Node code, 57P01/57P02 or 08xxx the connection may have dropped while the COMMIT was in flight, so edit nothing and re-run the failed Deploy run unchanged (`gh run rerun RUN_ID`); its `done` line shows `applied:0` if the batch had committed and applies it now if not. The journal can't be checked from outside the VPC, and a rerun is safe either way.
+  The line's `error` object is an allowlist: `type`, `pgCode`, `pgConstraint`, and pg's `schema`, `table`,
+  `column`, `dataType` and `routine`, plus drizzle's `query` (the migration's SQL, never its params). It
+  has no message, stack or `detail`, because pg's message can quote a user's value. A failure with no
+  `pgCode` (a TLS or network error) is identified by `code` and `type` alone. Retrieval commands are in
+  section 7.
+- **If it fails.**
+  - `committed:false`: a bad migration, a timeout or a lock wait rolls the whole batch back. The
+    database is unchanged, the process exits non-zero and nothing listens on the new SHA, so
+    `verify` (5c step 5) times out on "health reports version X" and the frontend is not synced.
+  - `committed:true`: the batch committed and the genre seed (or the check after the commit) then
+    failed, for example a lock timeout on `genres`. The new migrations **are applied**, the process
+    still exits and nothing listens on the new SHA. Do not edit those migration files: drizzle
+    skips an edit to a migration already in `drizzle.__drizzle_migrations`, so prod's schema would
+    differ from the repo's. Fix the cause (usually a transient lock; a redeploy of the same SHA
+    then applies nothing and re-runs the seed) or ship a new migration; section 7 has the steps.
+  - RDS unreachable: the process retries with a growing wait (1 s up to 30 s) and listens once the
+    database is back. The log is a warning for the first 10 attempts, then an error.
+  - A wrong password, RDS refusing plaintext, a missing database, or any TLS failure (a wrong CA
+    or name, a server without TLS) is permanent: it exits at once with the code in the log.
+  - On SingleInstance, if EB stops the old container first, a failed migration leaves nothing
+    serving until you roll back (section 7). That is accepted for now.
 
-**Options to run migrations against the production database:**
+**Rules for migration authors.**
 
-1. **SSH into the EB instance** (simplest for a one-time task). EB instances
-   are in the public subnet and have a public IP. If you add your SSH key
-   to the EB environment's launch configuration and allow port 22 in the
-   API security group, you can SSH in, install the project, and run:
+1. Pending migrations run in **one transaction**: no `CONCURRENTLY`, no explicit
+   `BEGIN`/`COMMIT`, nothing else that can't run in a transaction block. A fresh database applies
+   the whole journal in one transaction, so **no migration ever uses a value added by `ADD VALUE`**;
+   only application code may use it.
+2. Each statement must finish in under **60 s** on prod data, and the whole batch well under
+   **2 minutes**, because boot waits for it and `verify` allows 3. A long backfill ships as a job,
+   not a migration.
+3. **Expand/contract:** every migration must be safe for the previous release's code, because of
+   rollback and possible overlap. Contract steps go in a later release than the code that stops
+   needing the old shape.
+4. A migration that **fails before the commit** (`committed:false`) never applied there (one
+   transaction). Fix it in place, and recreate any dev database that applied the old text; a later
+   migration can't help, since drizzle runs the failing one first. A migration that is **already
+   applied** (`committed:true`, or any earlier deploy) is never edited: drizzle ignores the edit, so
+   the file and the database would silently diverge. Fix forward with a new migration. Only trust
+   `committed:false` when `code` is the migration's own SQLSTATE (42xxx, 22xxx, 23xxx, 55P03, 57014);
+   otherwise the connection may have dropped mid-COMMIT, so edit nothing and re-run the failed Deploy
+   run unchanged (5c).
+5. Advisory key `7331003` is the migration lock. No other code takes it.
+6. **No personal data in a migration.** A failed statement's text is logged (the `error.query`
+   field), and the file is in git anyway. Data fixes that touch users run as a job, not a migration.
 
-   ```bash
-   DATABASE_URL="postgresql://thedrop_admin:PASSWORD@RDS_ENDPOINT:5432/thedrop" \
-     npx drizzle-kit migrate
-   DATABASE_URL="postgresql://thedrop_admin:PASSWORD@RDS_ENDPOINT:5432/thedrop" \
-     npx tsx src/db/seed/genres.ts
-   ```
-
-   The RDS endpoint is in the CDK outputs or:
-
-   ```bash
-   aws rds describe-db-instances \
-     --db-instance-identifier the-drop-prod \
-     --query "DBInstances[0].Endpoint.{Address:Address,Port:Port}" \
-     --output table
-   ```
-
-2. **EB SSH via `eb ssh`** (same as above but uses the EB CLI).
-
-3. **AWS Systems Manager Session Manager.** Connect to the instance without
-   opening port 22. Requires the SSM agent (installed by default on Amazon
-   Linux 2023) and `AmazonSSMManagedInstanceCore` policy on the instance
-   role. The instance role created in `api.ts:48-54` does not include this
-   policy, so you would need to add it temporarily.
-
-4. **Add a migration step to the deploy workflow.** This is the proper
-   long-term fix but requires code changes. Not a CDK custom resource: those
-   run on a Lambda, and this stack has none (decisions.md #12).
-
-For all options, the migration scripts (`apps/api/package.json:14-15`) are:
-
-- `npm run db:migrate -w apps/api` runs `drizzle-kit migrate`
-  (`drizzle.config.ts` reads `DATABASE_URL`)
-- `npm run db:seed:genres -w apps/api` runs `tsx src/db/seed/genres.ts`
-  (uses `db/client.ts` which reads `config.database.url`)
-
-The genre seed is idempotent (`genres.ts:29`: `onConflictDoNothing`).
+Local and CI databases still use `npm run db:migrate -w apps/api` (`drizzle-kit migrate`, the same
+migrator and table) and `npm run db:seed:genres -w apps/api`.
 
 **Migration 0006 (notification `dedup_key`) and later schema changes.** The
 first deploy does not need any special ordering: it runs migrations 0000-0006
@@ -431,11 +476,9 @@ against, deploy the code that uses it, and only then run the contract step
 (NOT NULL, drop old columns or indexes). Before the NOT NULL, re-backfill
 rows that old code wrote during the expand window. A targeted `ON CONFLICT`
 only covers the index it names, so any other unique index still present
-can still raise. Running a breaking migration and
-then deploying leaves old code running against the new schema for the whole
-gap: the migration is a manual SSH step, the runtime image has no
-`drizzle-kit` or SQL files, and the EB Docker build on a t3.micro is slow,
-so the gap can run 10-25 minutes.
+can still raise. New code never runs on an unmigrated schema: the container migrates
+before it listens. Old code meets the new schema only on a rollback, or during the container swap
+if EB starts the new container before it stops the old one (UNVERIFIED; check F5 in 5e settles it).
 
 Rolling back across a contract migration is unsafe. Migration 0006 is the
 example: it makes `dedup_key` NOT NULL and has no down migration. Pre-0006
@@ -516,9 +559,24 @@ The first deploy will:
 If step 3, 4 or 5 fails, the job stops and the frontend is not touched. The
 steps have timeouts above the scripts' worst cases (35 and 8 minutes, which
 allow for AWS CLI calls killed after 120 seconds), so the scripts report the
-failure, not GitHub. The job has a 60-minute timeout. Step 5 needs section 5b
-done first: without the tables, `/api/v1/genres` returns 500 and the run stops
-there.
+failure, not GitHub. The job has a 60-minute timeout.
+
+A migration failure shows up as step 5 timing out (health never reports the new
+SHA), not as an EB error. Look in the EB logs for `"event":"migrations"` (log
+retrieval is in section 7). If the line says `"outcome":"failed"`, nothing is
+serving on the new SHA. Read its `committed` field before touching the migration:
+
+- `"committed":false`: the batch rolled back and the database is unchanged. Roll back first
+  (section 7, "After a failed migration"), then fix the migration in place and redeploy. **Only when
+  `code` is the migration's own SQLSTATE** (42xxx, 22xxx, 23xxx, 55P03, 57014). With no `code`, a Node
+  code, 57P01/57P02 or 08xxx the connection may have dropped while the COMMIT was in flight and the batch
+  may be applied: edit nothing and re-run the failed Deploy run unchanged (`gh run rerun RUN_ID`). Its
+  `done` line shows `applied:0` if the batch had committed and applies it now if not. The journal can't
+  be checked from outside the VPC, and a rerun is safe either way.
+- `"committed":true`: the batch is applied; only the seed (or the check after the commit) failed.
+  Do not edit the migration files: drizzle ignores edits to an applied migration. Roll back if
+  nothing is serving (section 7), then fix forward: a new migration, or the seed or its cause, and
+  redeploy.
 
 The event cutoff for step 4 comes from EB's own clock where it can. Before
 `update-environment` the script reads EB's recent events (back to one minute
@@ -538,9 +596,13 @@ EB will pull the Docker image, build it from the Dockerfile
 3. Constructs `DATABASE_URL` from `DB_HOST`, `DB_PORT`, `DB_NAME`,
    `DB_USER` (EB env vars from `api.ts:161-180`) + `DB_PASSWORD` (from SSM)
    (`secrets.ts:37-39`)
-4. Validates the full env schema (`config/index.ts:17-178`)
-5. Starts the Express server on port 3000 (`server.ts:22`)
-6. Starts the SQS poller if `SQS_QUEUE_URL` is set (`server.ts:27-29`)
+4. Validates the full env schema (`config/index.ts`), including that `DATABASE_URL`
+   has no query string
+5. Reads the RDS CA bundle (`db/client.ts`); a missing file fails boot here
+6. Applies pending migrations and the genre seed over verified TLS (`db/migrate.ts`,
+   section 5b). Nothing below runs until this finishes; a failure exits the process
+7. Starts the Express server on port 3000 (`server.ts`)
+8. Starts the SQS poller if `SQS_QUEUE_URL` is set (`server.ts`)
 
 ### 5d. Set CLOUDFRONT_DIST_ID (if not done already)
 
@@ -564,8 +626,31 @@ confirm that chain is what the API assumes.
 
 ```bash
 CF=CLOUDFRONT_DOMAIN   # distribution domain from step 5a
-EB_CNAME=the-drop-api-prod.REGION.elasticbeanstalk.com
+EB_CNAME=the-drop-api-prod.us-east-2.elasticbeanstalk.com
 ```
+
+**Migrations and TLS (first deploy).** Pull the EB logs (section 7) and confirm:
+
+- **F1.** The deploy's `verify` passed. That implies the tables exist, since `/genres` returning
+  200 needs them.
+- **F2.** The tail shows `"event":"migrations","outcome":"done"` with `applied` equal to `total`
+  (the journal's entry count) and a `genresInserted` count, and no `db_unreachable` or
+  `waiting_for_lock` lines.
+- **F3.** `/api/v1/genres` through CloudFront returns the whole seeded tree, not an empty list
+  (`verify` only checks for 200 JSON).
+- **F4.** If the migrator fails with code `28000` or `28P01` and a "no encryption" style message,
+  or with a TLS code (`SELF_SIGNED_CERT_IN_CHAIN`, `ERR_TLS_CERT_ALTNAME_INVALID`, ...), stop: the
+  CA bundle or `DB_HOST` is wrong. It fails closed; don't set `sslmode` in the URL (config refuses
+  it) and don't turn certificate checking off.
+- **F5.** **Before announcing, deploy a second, trivial commit.** Its log should show `applied:0`.
+  Read `/var/log/eb-engine.log` in the bundle logs for the order of image build, old-container
+  stop, new-container start and hooks, and compare the old container's last log time with the new
+  container's `migrations` line. This settles whether EB stops the old container before it
+  starts the new one (the README's "releases must not overlap" contract depends on it).
+- **F6.** Time from container start to "listening" on the first deploy, against `verify`'s 3-minute
+  budget.
+- **F7.** If any deploy fails at the migrator, note whether EB logged an ERROR event or only
+  `verify` caught it, and whether EB restarted the container. Never induce this in prod.
 
 **0. Your own IPv4.**
 
@@ -685,8 +770,8 @@ distribution is pointing at a hostname we don't own: disable the distribution
 at once.
 
 Replace `CLOUDFRONT_DOMAIN` with the distribution domain from step 5a,
-`REGION` with the deploy region, `SG_ID` with the ID from the first command, and
-`CLOUDFRONT_DIST_ID` with the distribution ID.
+`SG_ID` with the ID from the first command, and `CLOUDFRONT_DIST_ID` with the
+distribution ID.
 
 Rerun step 1 after every EB platform update, and rerun steps 1-5 after HTTPS is
 added to the instance (its nginx server block must append `X-Forwarded-For`).
@@ -698,11 +783,11 @@ added to the instance (its nginx server block must append `X-Forwarded-For`).
 `infra/cdk/lib/constructs/api.ts:82` hardcodes:
 
 ```
-64bit Amazon Linux 2023 v4.13.9 running Docker
+64bit Amazon Linux 2023 v4.15.3 running Docker
 ```
 
-This was the current Docker platform as of 2026-09-24 (it previously said
-`v4.3.4`, which is long retired). AWS keeps retiring these strings, so a
+This was the current Docker platform as of 2026-12-22 (it previously said
+`v4.13.9`, since retired). AWS keeps retiring these strings, so a
 deploy weeks from now may need a newer one. If the stack name is retired,
 `cdk deploy` fails with an "invalid solution stack" error.
 
@@ -710,11 +795,12 @@ Check what is currently available:
 
 ```bash
 aws elasticbeanstalk list-available-solution-stacks \
+  --region us-east-2 \
   --query "SolutionStacks[?contains(@, 'running Docker')]" \
   --output table
 ```
 
-If `v4.13.9` is not listed, replace the string in `api.ts:82` with the
+If `v4.15.3` is not listed, replace the string in `api.ts:82` with the
 newest listed version before deploying.
 
 ### 6b. CloudFront-to-EB traffic is unencrypted
@@ -755,15 +841,27 @@ must either re-run `cdk deploy` with a new version number or update the
 This is not a first-deploy blocker, but be aware of it before rotating
 credentials.
 
-### 6d. No automated migrations (real gap)
+### 6d. Migrations run at container start
 
-Covered in detail in section 5b. The deploy pipeline has no migration step.
-The first deploy will start the app against an empty database (schema
-tables won't exist). The app will boot (it doesn't run queries at startup),
-but the first API request that hits the database will fail.
+Covered in section 5b. Things to know:
 
-**You must run migrations before the app receives real traffic.** See
-section 5b for options.
+- Whether EB stops the old container before it starts the new one is UNVERIFIED (check F5 in
+  5e). If it starts the new one first, old code runs against the new schema from the migration's
+  commit until the old container stops. Expand/contract migrations (5b rule 3) make that safe.
+- A migration lock held by another session for more than 120 s fails boot.
+- A migration slower than `verify`'s 3-minute budget gives a false failure: the schema is migrated and
+  the new SHA serves a little late, but the job has already failed and the frontend is not synced.
+  Re-run the deploy: CloudFront already serves the SHA, so the re-run skips the update and syncs the
+  frontend. The same applies after `db_unreachable` retries that outlast the budget.
+- A failed migration leaves nothing serving if EB stopped the old container first. Nothing rolls
+  back by itself (7, "After a failed migration").
+- The app connects as the RDS master user, so it holds DDL rights until SEC-INF-10 moves the pool to
+  a separate role. The migrator runs in-process with the same credentials.
+- Every restart (`restart-app-server`, a configuration deployment, an instance replacement) runs
+  the migrator again. With nothing pending it takes one lock, one select and an empty transaction.
+- The CA bundle in `apps/api/certs` is pinned by a unit test that fails when any certificate in it
+  expires within 12 months. Refresh it from AWS's truststore (see `apps/api/certs/README.md`) when
+  that happens.
 
 ### 6e. EB service-linked role
 
@@ -800,6 +898,70 @@ the deploy didn't pick up the change; don't restart the app, or every request
 gets a 403. Then rerun step 1 of section 5e.
 
 ## 7. Rollback and Teardown
+
+### After a failed migration
+
+First response to a `verify` failure whose log shows `"event":"migrations","outcome":"failed"`.
+Read the line's `committed` field first (section 5b says why it matters):
+
+- `"committed":false`: the batch rolled back, the database is unchanged and the previous image
+  boots on it. Certain only when `code` is the migration's own SQLSTATE (42xxx, 22xxx, 23xxx, 55P03, 57014); with no `code`, a Node code, 57P01/57P02 or 08xxx the COMMIT may have been in flight when the connection dropped, so edit nothing and `gh run rerun RUN_ID` the failed Deploy run unchanged: its `done` line shows `applied:0` if the batch had committed and applies it now if not. The journal can't be checked from outside the VPC, and a rerun is safe either way.
+- `"committed":true`: the batch is applied (the migrations are in `drizzle.__drizzle_migrations`).
+  The previous image still boots on it only if the applied migrations are expand steps (5b rule 3).
+
+1. Find the label to roll back to: **the last version that was actually healthy**, not the one
+   created just before the failed SHA (that one may have failed too). The verify step of every
+   successful Deploy run logs `CloudFront serves <sha> (2/2)`. A run whose jobs were skipped can
+   also count as `success`, so take the newest of the last ten whose log has that line. `gh` must be
+   logged in (`gh auth status`) and run from the repo checkout, or given `-R owner/repo`:
+
+   ```bash
+   gh run list --workflow deploy.yml --status success --limit 10 --json databaseId,createdAt
+   gh run view RUN_ID --log | grep "CloudFront serves"   # first RUN_ID from the list that matches
+   ```
+
+   If the logs have expired (GitHub keeps them 90 days by default) and the old container still
+   serves, `GET https://<distribution domain>/api/v1/health` returns `{"status":"ok","version":"<sha>"}`
+   (`apps/api/src/app.ts:55-57`); that SHA is the running label.
+
+   Check that the label still exists in EB, and see what the environment runs now:
+
+   ```bash
+   aws elasticbeanstalk describe-application-versions \
+     --application-name the-drop-api-prod --version-labels LABEL \
+     --query "ApplicationVersions[0].VersionLabel" --output text
+   aws elasticbeanstalk describe-environments --environment-names the-drop-api-prod \
+     --query "Environments[0].VersionLabel" --output text
+   ```
+
+   The environment's current label is not a safe choice by itself: after a failed update EB keeps
+   the new label. Nothing has been deployed before the first deploy, so a first-deploy failure has
+   no label to roll back to; fix and redeploy.
+
+2. Roll back with the `update-environment` command below, then wait for Ready and Green.
+3. Fix it, by `committed`:
+   - `false`, with `code` the migration's own SQLSTATE (42xxx, 22xxx, 23xxx, 55P03, 57014): fix the
+     migration in place (5b rule 4) and deploy again. With any other `code` (or none), edit nothing and
+     `gh run rerun RUN_ID` the failed Deploy run unchanged; the journal can't be checked from outside the
+     VPC, and a rerun is safe either way (see the first bullet).
+   - `true`: do **not** edit the applied migration; drizzle ignores the edit and prod's schema would
+     differ from the repo's. Fix forward with a new migration, or fix the seed or the lock that
+     blocked it, and deploy again. A redeploy of the same SHA applies nothing and re-runs the seed.
+
+If EB stopped the old container before the new one failed, nothing serves until step 2 finishes.
+This is accepted for now.
+
+After a **successful** migration, rolling back is safe only across expand steps (5b rule 3): old
+code then runs on the new schema, and the migrator treats it as a no-op (`"schemaAhead":true`).
+
+### Reading the container logs
+
+```bash
+aws elasticbeanstalk request-environment-info --environment-name the-drop-api-prod --info-type tail
+# wait about 30 seconds, then:
+aws elasticbeanstalk retrieve-environment-info --environment-name the-drop-api-prod --info-type tail
+# open the returned URL and search for "event":"migrations"
+```
 
 ### EB failed deploy rollback
 
@@ -873,7 +1035,7 @@ deploy artifacts bucket (`deploy-artifacts.ts`) does not enable versioning,
 so `aws s3 rb --force` works there.
 
 **Never terminate the EB environment while the distribution still points at
-it.** The API origin is a hostname (`the-drop-api-prod.REGION.elasticbeanstalk.com`).
+it.** The API origin is a hostname (`the-drop-api-prod.us-east-2.elasticbeanstalk.com`).
 Once the environment is gone, another AWS account can claim that name and would
 receive every `/api/*` request, with passwords, tokens and the origin secret.
 `cdk destroy` deletes the distribution first (an explicit

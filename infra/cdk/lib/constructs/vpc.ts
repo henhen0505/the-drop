@@ -9,7 +9,8 @@ export interface NetworkConstructProps {
 }
 
 // com.amazonaws.global.cloudfront.origin-facing, one ID per region (research-bfd2-aws-facts, U2).
-// The IDs are unverified against a live account: confirm with DEPLOY.md 5a. A region missing here
+// us-east-2 (pl-b6a144df) was verified by a read-only AWS call on 2026-12-22; us-east-1 is still
+// unverified: confirm with DEPLOY.md 5a. A region missing here
 // fails the deploy on purpose rather than falling back to an open group.
 const CLOUDFRONT_ORIGIN_PREFIX_LISTS: Record<string, { prefixListId: string }> = {
   'us-east-1': { prefixListId: 'pl-3b927c52' },
