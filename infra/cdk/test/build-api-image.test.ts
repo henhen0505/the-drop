@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -8,14 +9,17 @@ import {
   writeFileSync,
   existsSync,
 } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 // Runs the real build-api-image.sh with fake `aws`, `docker` and `git` first on PATH, so no Docker
 // or AWS is needed and the real `aws` can never run. Each fake appends its command line to $FAKE_LOG.
 // The fake git reports HEAD as $FAKE_HEAD (default: the SHA) and the tree status as $FAKE_DIRTY.
-const SCRIPT = resolve(__dirname, '../scripts/build-api-image.sh');
+// The script runs from a copy in a temp repo root with only the files it reads, because it writes
+// apps/api/build-info.json under its root: run in place, a test during a workstation deploy could
+// put the fake SHA into the image.
+const REPO = resolve(__dirname, '../../..');
 const SHA = 'a'.repeat(40);
 const ACCOUNT = '123456789012';
 const fwd = (p: string): string => p.replace(/\\/g, '/');
@@ -50,11 +54,20 @@ esac
 
 let dir: string;
 let binDir: string;
+let script: string;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'build-api-image-'));
   binDir = join(dir, 'bin');
   mkdirSync(binDir);
+  const root = join(dir, 'root');
+  script = join(root, 'infra/cdk/scripts/build-api-image.sh');
+  mkdirSync(join(root, 'infra/cdk/scripts'), { recursive: true });
+  cpSync(join(REPO, 'infra/cdk/scripts/build-api-image.sh'), script);
+  cpSync(join(REPO, 'apps/api/Dockerfile'), join(root, 'apps/api/Dockerfile'));
+  cpSync(join(REPO, 'apps/api/.ebextensions'), join(root, 'apps/api/.ebextensions'), {
+    recursive: true,
+  });
   for (const [name, body] of [
     ['aws', FAKE_AWS],
     ['docker', FAKE_DOCKER],
@@ -77,23 +90,27 @@ interface Run {
   out: string;
 }
 
+const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+const fakePath = (): Record<string, string> => ({
+  [pathKey]: `${binDir}${delimiter}${process.env[pathKey] ?? ''}`,
+});
+
 let n = 0;
 function run(extra: Record<string, string | undefined>): Run {
   n += 1;
   const log = fwd(join(dir, `log-${n}.txt`));
   const out = fwd(join(dir, `bundle-${n}.zip`));
   writeFileSync(log, '');
-  const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
   const env: Record<string, string | undefined> = {
     ...process.env,
-    [pathKey]: `${binDir}${delimiter}${process.env[pathKey] ?? ''}`,
+    ...fakePath(),
     FAKE_LOG: log,
     OUT: out,
     SHA,
     AWS_ACCOUNT_ID: undefined,
     ...extra,
   };
-  const res = spawnSync('bash', [fwd(SCRIPT)], { env, encoding: 'utf8' });
+  const res = spawnSync('bash', [fwd(script)], { env, encoding: 'utf8' });
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
   return { status: res.status, stderr: res.stderr, calls, out };
 }
@@ -114,18 +131,12 @@ const first = (calls: string[], prefix: string): number =>
 describe.skipIf(!hasBash)('build-api-image.sh', () => {
   it('uses only the fake aws, docker and git', () => {
     const res = spawnSync('bash', ['-c', 'command -v aws; command -v docker; command -v git'], {
-      env: {
-        ...process.env,
-        PATH: `${binDir}${delimiter}${process.env.PATH ?? process.env.Path ?? ''}`,
-      },
+      env: { ...process.env, ...fakePath() },
       encoding: 'utf8',
     });
-    const [aws, docker, git] = res.stdout.trim().split('\n');
-    expect(aws).toMatch(/\/bin\/aws(\.exe)?$/);
-    expect(docker).toMatch(/\/bin\/docker(\.exe)?$/);
-    expect(git).toMatch(/\/bin\/git(\.exe)?$/);
-    expect(res.stdout).toContain('bin');
-    expect(existsSync(join(binDir, 'aws'))).toBe(true);
+    const found = res.stdout.trim().split('\n');
+    expect(found).toHaveLength(3);
+    for (const p of found) expect(p).toContain(`${basename(dir)}/bin/`);
   });
 
   it('C-img1: DRY_RUN builds and writes the bundle, with no push and no aws call', () => {
@@ -146,6 +157,9 @@ describe.skipIf(!hasBash)('build-api-image.sh', () => {
     expect(build).toBeGreaterThan(find);
     expect(push).toBeGreaterThan(build);
     expect(r.calls[push]).toContain(`/the-drop-api-prod:${SHA}`);
+    expect(r.calls).toContain(
+      'git status --porcelain -- apps/api packages/types package.json package-lock.json turbo.json tsconfig.json .dockerignore',
+    );
     expect(existsSync(r.out)).toBe(true);
   });
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
- * Written by .github/workflows/deploy.yml before it zips the bundle, as {"sha": "<commit>"}.
+ * Written by infra/cdk/scripts/build-api-image.sh before it builds the image, as {"sha": "<commit>"}.
  * Resolves to apps/api/build-info.json from both src/ and dist/. Absent in local builds.
  */
 export const BUILD_INFO_PATH = path.resolve(__dirname, '..', 'build-info.json');

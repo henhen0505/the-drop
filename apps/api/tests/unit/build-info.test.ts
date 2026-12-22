@@ -20,7 +20,7 @@ afterAll(() => {
 });
 
 describe('readBuildVersion', () => {
-  it('returns the sha from a file written the way deploy.yml writes it', () => {
+  it('returns the sha from a file written the way build-api-image.sh writes it', () => {
     expect(readBuildVersion(fileWith(`{"sha":"${SHA}"}\n`))).toBe(SHA);
   });
 
@@ -63,7 +63,7 @@ describe('readBuildVersion', () => {
     expect(readBuildVersion(fileWith(JSON.stringify({ sha })))).toBeNull();
   });
 
-  it('reads apps/api/build-info.json by default, where the deploy workflow writes it', () => {
+  it('reads apps/api/build-info.json by default, where build-api-image.sh writes it', () => {
     expect(BUILD_INFO_PATH).toBe(path.resolve(__dirname, '../../build-info.json'));
   });
 });

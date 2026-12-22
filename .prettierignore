@@ -12,3 +12,5 @@ apps/api/src/db/migrations/meta
 apps/e2e/test-results
 apps/e2e/playwright-report
 apps/e2e/.run
+# written by infra/cdk/scripts/build-api-image.sh, gitignored
+apps/api/build-info.json

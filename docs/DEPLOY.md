@@ -7,10 +7,11 @@ origin-facing prefix list there is `pl-b6a144df`, and the EB CNAME prefix is ava
 infra code changes, re-verify.
 
 Deploy status: the prod stack was deployed on 2026-12-22 (us-east-2). The first app rollout failed
-because EB built the image on the instance (section 6g). The prebuilt-image flow in 5c replaces
-that and has not been run yet; it needs `cdk deploy` (5a) again first, to create the ECR
-repository and give the instance role pull access, and the deploy user needs the ECR statements in
-section 3.
+because EB built the image on the instance (section 6g). The prebuilt-image flow in 5c replaced
+it the same day: `cdk deploy` added the ECR repository, and commit `6c2f21f` was deployed from a
+workstation. 5e steps 1-5 and F1-F3 and F6 passed; F5 (a second deploy) and BFD-3 (deep links
+return 403 until the SPA fallback lands) are open. The deploy user still needs the ECR statements
+in section 3 before the workflow can run.
 
 ## 1. Prerequisites
 
@@ -666,7 +667,8 @@ export SHA=$(git rev-parse HEAD)
 export EB_ENVIRONMENT=the-drop-api-prod
 export CLOUDFRONT_DIST_ID=EZVMLKLD7NY39
 
-# Build, push to ECR (skipped if the tag exists), write deploy.zip
+# Build, push to ECR (skipped if the tag exists), write deploy.zip.
+# Refuses unless HEAD is $SHA and the image's inputs are committed.
 bash infra/cdk/scripts/build-api-image.sh
 
 aws s3 cp deploy.zip "s3://the-drop-deploy-artifacts-prod/api/$SHA.zip"
@@ -695,6 +697,22 @@ MSYS_NO_PATHCONV=1 aws cloudfront create-invalidation \
 
 If the `create-application-version` call says the label exists, that is fine on a
 re-run (the bundle was uploaded again, which is harmless); go on to `rollout`.
+
+On Windows, `docker login` to ECR can fail with `error storing credentials ... The stub received
+bad data`: the ECR token is too large for Windows Credential Manager, and the Docker CLI uses it
+whenever `docker-credential-wincred` is on PATH, even with an empty config. For one run, give
+Docker a throwaway config and hide Docker Desktop's `resources/bin` from PATH, then delete the
+config (it holds the 12-hour token in plain text):
+
+```bash
+cfg=$(mktemp -d); shim=$(mktemp -d); bin="$LOCALAPPDATA/Programs/DockerDesktop/resources/bin"
+printf '{"cliPluginsExtraDirs":["%s"]}\n' "$(cygpath -w ~/.docker/cli-plugins | sed 's/\\/\\\\/g')" > "$cfg/config.json"
+printf '#!/usr/bin/env bash\nexec "%s/docker.exe" "$@"\n' "$(cygpath -u "$bin")" > "$shim/docker"
+chmod +x "$shim/docker"
+PATH="$shim:$(echo "$PATH" | tr ':' '\n' | grep -v 'DockerDesktop/resources/bin' | paste -sd:)" \
+  DOCKER_CONFIG="$(cygpath -w "$cfg")" bash infra/cdk/scripts/build-api-image.sh
+rm -rf "$cfg" "$shim"
+```
 
 ### 5d. Set CLOUDFRONT_DIST_ID (if not done already)
 
