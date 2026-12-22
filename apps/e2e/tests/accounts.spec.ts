@@ -131,5 +131,5 @@ test.describe('password reset', () => {
 });
 
 test.skip('Google sign-in', () => {
-  // Skipped: Google OAuth is not configured (no GOOGLE_CLIENT_ID; the client is Henry's to create).
+  // Skipped: Google OAuth is not configured (no GOOGLE_CLIENT_ID; the OAuth client doesn't exist yet).
 });

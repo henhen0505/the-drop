@@ -48,17 +48,17 @@ async function main(): Promise<void> {
   }
 }
 
-/**
- * What the fatal-startup line may print: the error's type, a code and (for a config error) the
- * names of the failing variables, nothing else. A Postgres
- * error carries row data in `detail` ("Failing row contains (...)") and `where`, and its `message`
- * can echo a value too ('invalid input syntax for type integer: "<value>"'); a config error echoes
- * the rejected env value. console.error would print all of it to the EB logs, past the logger's
- * errSerializer, which can't load here (it needs config). The migrator logs its own failure
- * through the scrubbed logger, with the code and the phase.
- */
 const SAFE_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
 
+/**
+ * What the fatal-startup line may print: the error's type, a code and (for a config error) the
+ * names of the failing variables, nothing else. A Postgres error carries row data in `detail`
+ * ("Failing row contains (...)") and `where`, and its `message` can echo a value too ('invalid
+ * input syntax for type integer: "<value>"'); a config error echoes the rejected env value.
+ * console.error would print all of it to the EB logs, past the logger's errSerializer, which can't
+ * load here (it needs config). The migrator logs its own failure through the scrubbed logger, with
+ * the code and the phase.
+ */
 async function describeFatal(
   err: unknown,
 ): Promise<{ type: string; code?: string; paths?: string[] }> {

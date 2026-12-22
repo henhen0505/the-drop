@@ -1,6 +1,6 @@
 # The Drop: First AWS Deploy Runbook
 
-Last verified on 2026-12-22: this document against the code of the `ws/deploy` branch
+Last verified on 2026-12-22: this document against commit `0c8af24`
 (migrations on boot, RDS TLS, us-east-2), plus three read-only AWS checks: the EB platform
 `64bit Amazon Linux 2023 v4.15.3 running Docker` exists in us-east-2, the CloudFront
 origin-facing prefix list there is `pl-b6a144df`, and the EB CNAME prefix is available. Nothing
@@ -9,7 +9,7 @@ changes, re-verify.
 
 ## 1. Prerequisites
 
-**AWS account.** Henry's personal account, the "Sign up for AWS (new)"
+**AWS account.** A personal account, the "Sign up for AWS (new)"
 project RC. Not the PathPulse account, which is pinned to a region by the same
 kind of SCP and denies EC2 in us-east-1. Free-tier eligible for the resources
 this stack creates (t3.micro EB instance, db.t3.micro RDS, S3, CloudFront, SQS,

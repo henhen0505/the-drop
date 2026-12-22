@@ -8,7 +8,7 @@ import {
   type Seed,
 } from './support';
 
-// Flow E: admin catalog editing, plus the qa Inbox admin items from raver-mode (2026-12-07).
+// Flow E: admin catalog editing, plus the admin form fixes of 2026-12-07.
 
 let seed: Seed;
 test.beforeAll(() => {

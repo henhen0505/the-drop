@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { newCredentials, openSignedIn, readSeed, registerViaApi, type Seed } from './support';
 
-// The qa Inbox items from raver-mode (2026-12-07): the "Know before you go" card, /welcome, /guides
-// and the entry points. Phone-width checks are in phone.spec.ts.
+// New Raver Mode (2026-12-07): the "Know before you go" card, /welcome, /guides and the entry
+// points. Phone-width checks are in phone.spec.ts.
 
 const GUIDE_GROUPS: [string, string[]][] = [
   [

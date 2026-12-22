@@ -23,9 +23,9 @@ import { seedGenres } from './seed/seed-genres';
 export const MIGRATION_LOCK_KEY = 7_331_003;
 
 /** src/db/migrations under tsx; dist/db/migrations in the image (the Dockerfile copies the SQL). */
-export const MIGRATIONS_FOLDER = path.join(__dirname, 'migrations');
+const MIGRATIONS_FOLDER = path.join(__dirname, 'migrations');
 
-export const MIGRATE_DEFAULTS = {
+const MIGRATE_DEFAULTS = {
   /** How long to wait for another migrator to finish. */
   lockWaitMs: 120_000,
   /** lock_timeout for each statement once this process holds the lock. */
@@ -208,7 +208,7 @@ export function describeMigrationError(err: unknown): Record<string, string> {
  * migration can be fixed in place; committed and seed mean the batch is applied, and drizzle skips
  * an edit to an applied migration, so the fix has to be a new migration or a seed fix.
  */
-export type MigrationPhase = 'before_commit' | 'committed' | 'seed';
+type MigrationPhase = 'before_commit' | 'committed' | 'seed';
 
 export type MigrationResult = { applied: number; total: number; genresInserted: number };
 

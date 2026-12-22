@@ -375,7 +375,7 @@ export async function scanPromoterApplicationRejections(): Promise<number> {
 }
 
 // Reasons whose listing title is spam, a scam or offensive text the listing's author wrote; echoing it
-// into a notification would republish it, so these get the generic title (design F3.7, lead-risk NOTE).
+// into a notification would republish it, so these get the generic title (design F3.7).
 const GENERIC_TITLE_REASONS: readonly ReportReason[] = ['SPAM', 'SCAM', 'INAPPROPRIATE'];
 
 // Canned copy only. The admin's resolution_note (including the merge's "Consolidated after event merge")
