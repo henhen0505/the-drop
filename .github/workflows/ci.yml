@@ -59,7 +59,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx turbo test
+      # One task at a time: beside api on one runner, web's session tests hit their 15 s timeout.
+      - run: npx turbo test --concurrency=1
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/thedrop_test
           JWT_SECRET: ci-test-secret-not-for-production
