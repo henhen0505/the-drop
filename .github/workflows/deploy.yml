@@ -32,8 +32,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: prod
-    # The two step timeouts below, plus 17 minutes for the checkout, uploads and frontend sync.
-    timeout-minutes: 60
+    # The three step timeouts, plus 17 minutes for the checkout, uploads and frontend sync.
+    timeout-minutes: 75
 
     steps:
       # workflow_run runs against the default branch tip, so pin the checkout to
@@ -60,25 +60,26 @@ jobs:
         with:
           node-version: 24
 
-      # EB builds the image from the bundle, and apps/api/Dockerfile expects the
-      # monorepo root as its context. So the bundle is the root manifests plus
-      # packages/types and apps/api, with the Dockerfile and .ebextensions/
-      # lifted to the top level where EB looks for them. The bucket name is
-      # fixed by CDK (constructs/deploy-artifacts.ts), like the frontend bucket.
-      # build-info.json carries the SHA into the image, where /api/v1/health
-      # reports it for the CloudFront check below.
+      # The image is built here, not on the instance: the prod t3.micro (1 GB)
+      # can't build it (DEPLOY.md 6g). The script pushes it to ECR tagged with
+      # the SHA (skipped when the tag exists: the repository has immutable tags)
+      # and writes deploy.zip, which holds only Dockerrun.aws.json (v1, naming
+      # that image) and .ebextensions/, so EB only pulls and runs it. It also
+      # writes build-info.json, which the image carries so /api/v1/health
+      # reports the SHA for the CloudFront check below. The bucket name is fixed
+      # by CDK (constructs/deploy-artifacts.ts), like the frontend bucket and
+      # the repository.
+      - name: Build and push API image
+        timeout-minutes: 15
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash infra/cdk/scripts/build-api-image.sh
+
       - name: Upload API version
         env:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          printf '{"sha":"%s"}\n' "$SHA" > apps/api/build-info.json
-          zip -r deploy.zip package.json package-lock.json turbo.json tsconfig.json \
-            packages/types apps/api \
-            -x 'packages/types/dist/*' 'apps/api/dist/*' '*/node_modules/*' \
-               'apps/api/.ebextensions/*' 'apps/api/Dockerfile'
-          zip -j deploy.zip apps/api/Dockerfile
-          (cd apps/api && zip -r ../../deploy.zip .ebextensions)
-          unzip -l deploy.zip apps/api/build-info.json # fails the step if it's missing
+          unzip -l deploy.zip Dockerrun.aws.json # fails the step if it's missing
           aws s3 cp deploy.zip "s3://the-drop-deploy-artifacts-prod/api/$SHA.zip"
           # Re-runs: the label can already exist from an earlier attempt.
           existing=$(aws elasticbeanstalk describe-application-versions \

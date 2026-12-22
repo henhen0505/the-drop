@@ -1,6 +1,7 @@
 import { Construct } from 'constructs';
 import { Stack } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as elasticbeanstalk from 'aws-cdk-lib/aws-elasticbeanstalk';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as rds from 'aws-cdk-lib/aws-rds';
@@ -14,6 +15,8 @@ export interface ApiConstructProps {
   database: rds.DatabaseInstance;
   secrets: SecretsConstruct;
   jobQueue: sqs.Queue;
+  /** The API image repository. The instance role gets pull access only. */
+  imageRepository: ecr.IRepository;
   /** Proxies between the client and the container: 2 behind CloudFront + nginx, 1 behind nginx alone. */
   trustProxyHops: 1 | 2;
 }
@@ -66,6 +69,17 @@ export class ApiConstruct extends Construct {
     );
 
     props.jobQueue.grantConsumeMessages(instanceRole);
+    // Pull (GetAuthorizationToken, BatchGetImage, GetDownloadUrlForLayer,
+    // BatchCheckLayerAvailability). Pushing is the deploy user's job, not the instance's.
+    props.imageRepository.grantPull(instanceRole);
+    // EB's documented single-repository policy (docker-configuration.remote-repo) also lists
+    // these read-only calls. On this repository only.
+    props.imageRepository.grant(
+      instanceRole,
+      'ecr:DescribeRepositories',
+      'ecr:ListImages',
+      'ecr:GetRepositoryPolicy',
+    );
 
     const instanceProfile = new iam.CfnInstanceProfile(this, 'InstanceProfile', {
       roles: [instanceRole.roleName],

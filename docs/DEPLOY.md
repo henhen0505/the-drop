@@ -3,9 +3,14 @@
 Last verified on 2026-12-22: this document against commit `0c8af24`
 (migrations on boot, RDS TLS, us-east-2), plus three read-only AWS checks: the EB platform
 `64bit Amazon Linux 2023 v4.15.3 running Docker` exists in us-east-2, the CloudFront
-origin-facing prefix list there is `pl-b6a144df`, and the EB CNAME prefix is available. Nothing
-has been deployed yet, so the first-deploy steps below have not been run. If the infra code
-changes, re-verify.
+origin-facing prefix list there is `pl-b6a144df`, and the EB CNAME prefix is available. If the
+infra code changes, re-verify.
+
+Deploy status: the prod stack was deployed on 2026-12-22 (us-east-2). The first app rollout failed
+because EB built the image on the instance (section 6g). The prebuilt-image flow in 5c replaces
+that and has not been run yet; it needs `cdk deploy` (5a) again first, to create the ECR
+repository and give the instance role pull access, and the deploy user needs the ECR statements in
+section 3.
 
 ## 1. Prerequisites
 
@@ -98,23 +103,26 @@ These must exist before `cdk deploy` (the stack references `db-password` at
 deploy time via a CloudFormation dynamic reference) and before the first app
 boot (the app validates all required env vars at startup).
 
-| SSM name                     | Type         | Becomes env var | Where it is read                                                                                                                         |
-| ---------------------------- | ------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `/the-drop/prod/db-password` | SecureString | `DB_PASSWORD`   | `secrets.ts:37-39` (constructs `DATABASE_URL`); also `database.ts:37-39` (`rds.Credentials.fromPassword` resolves it at CFN deploy time) |
-| `/the-drop/prod/jwt-secret`  | SecureString | `JWT_SECRET`    | `secrets.ts:28-29` -> `config/index.ts:25` (must be >= 32 chars)                                                                         |
+| SSM name                               | Type         | Becomes env var         | Where it is read                                                                                                                         |
+| -------------------------------------- | ------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `/the-drop/prod/db-password`           | SecureString | `DB_PASSWORD`           | `secrets.ts:37-39` (constructs `DATABASE_URL`); also `database.ts:37-39` (`rds.Credentials.fromPassword` resolves it at CFN deploy time) |
+| `/the-drop/prod/jwt-secret`            | SecureString | `JWT_SECRET`            | `secrets.ts:28-29` -> `config/index.ts:25` (must be >= 32 chars)                                                                         |
+| `/the-drop/prod/login-throttle-secret` | SecureString | `LOGIN_THROTTLE_SECRET` | `config/index.ts` (required when deployed; >= 32 chars and different from `JWT_SECRET`)                                                  |
+| `/the-drop/prod/support-contact`       | String       | `SUPPORT_CONTACT`       | `config/index.ts` (required when deployed; an email address, shown on the throttle 429)                                                  |
+
+Generate the secrets in the shell so they are never typed or printed. Hex keeps the DB password safe
+inside a connection string:
 
 ```bash
-# Generate a strong DB password (no special chars that break connection strings)
-aws ssm put-parameter \
-  --name "/the-drop/prod/db-password" \
-  --type SecureString \
-  --value "REPLACE_WITH_STRONG_PASSWORD"
-
-# Generate a JWT secret (>= 32 characters)
-aws ssm put-parameter \
-  --name "/the-drop/prod/jwt-secret" \
-  --type SecureString \
-  --value "REPLACE_WITH_AT_LEAST_32_CHAR_SECRET"
+export MSYS_NO_PATHCONV=1   # Git Bash on Windows only: stops /the-drop/... becoming a Windows path
+aws ssm put-parameter --name "/the-drop/prod/db-password" --type SecureString \
+  --value "$(openssl rand -hex 24)"
+aws ssm put-parameter --name "/the-drop/prod/jwt-secret" --type SecureString \
+  --value "$(openssl rand -hex 32)"
+aws ssm put-parameter --name "/the-drop/prod/login-throttle-secret" --type SecureString \
+  --value "$(openssl rand -hex 32)"
+aws ssm put-parameter --name "/the-drop/prod/support-contact" --type String \
+  --value "SUPPORT_EMAIL_ADDRESS"
 ```
 
 **Origin secret (prod only).** CloudFront sends this value in an `X-Origin-Verify`
@@ -195,8 +203,9 @@ If you pre-create this parameter, `cdk deploy` will fail with a
 ## 3. Deploy IAM User for GitHub Actions
 
 Create a dedicated IAM user for the deploy workflow. The workflow
-(`.github/workflows/deploy.yml`) calls S3, Elastic Beanstalk, and
-CloudFront.
+(`.github/workflows/deploy.yml`) calls ECR, S3, Elastic Beanstalk, and
+CloudFront. The same permissions cover a first deploy from a workstation
+(section 5c).
 
 ### Least-privilege policy
 
@@ -206,6 +215,26 @@ The resource names below are deterministic, set by CDK constructs.
 {
   "Version": "2012-10-17",
   "Statement": [
+    {
+      "Sid": "EcrLogin",
+      "Effect": "Allow",
+      "Action": ["ecr:GetAuthorizationToken"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PushApiImage",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage",
+        "ecr:DescribeImages",
+        "ecr:BatchGetImage"
+      ],
+      "Resource": "arn:aws:ecr:us-east-2:*:repository/the-drop-api-prod"
+    },
     {
       "Sid": "UploadDeployArtifacts",
       "Effect": "Allow",
@@ -258,6 +287,12 @@ The resource names below are deterministic, set by CDK constructs.
 
 Notes:
 
+- `GetAuthorizationToken` can't be scoped to a repository, so it is on `*`. Everything
+  else ECR is on the one repository (`api-image.ts`, name `the-drop-api-prod`).
+  `DescribeImages` is for the "tag already pushed?" check in
+  `infra/cdk/scripts/build-api-image.sh`. The script reads the account id with
+  `sts:GetCallerIdentity`, which needs no permission. The deploy user can push but
+  can't delete images or change the repository; the stack owns those.
 - `DISTRIBUTION_ID` is a placeholder until step 5a creates the distribution;
   5a says when to fill it in. Until then the workflow's CloudFront check fails
   at once with AccessDenied, after the API deploy and before the frontend.
@@ -265,7 +300,7 @@ Notes:
   waits. Both the deploy step (on a re-run) and the CloudFront check read the
   distribution's domain name with `GetDistribution`
   (`infra/cdk/scripts/deploy-api.mjs`).
-- `aws s3 sync --delete` (`deploy.yml:133-140`) compares local and remote
+- `aws s3 sync --delete` (`deploy.yml:134-141`) compares local and remote
   objects through ListObjectsV2, which needs `s3:ListBucket`. The
   `s3:GetObject` on the frontend bucket is not required for sync. It is
   left in the policy but can be dropped.
@@ -307,7 +342,7 @@ Add these three secrets:
 | ----------------------- | -------------------------- | ---------------------------------------------------------------------------- |
 | `AWS_ACCESS_KEY_ID`     | Access key from step 3     | `deploy.yml:54`                                                              |
 | `AWS_SECRET_ACCESS_KEY` | Secret key from step 3     | `deploy.yml:55`                                                              |
-| `CLOUDFRONT_DIST_ID`    | CloudFront distribution ID | `deploy.yml:109,122,147` (not known until after step 5a; come back for this) |
+| `CLOUDFRONT_DIST_ID`    | CloudFront distribution ID | `deploy.yml:110,123,148` (not known until after step 5a; come back for this) |
 
 Also add yourself as a required reviewer on the `prod` environment, so no
 run reaches the secrets without your approval. The job is gated to CI runs
@@ -374,6 +409,7 @@ This creates:
 - S3 frontend bucket + CloudFront distribution, with the `/api/*` origin on the
   EB CNAME and the `X-Origin-Verify` header (`frontend.ts`)
 - S3 deploy-artifacts bucket (`deploy-artifacts.ts`)
+- ECR repository `the-drop-api-prod` for the API image (`api-image.ts`)
 - SSM String parameter `/the-drop/prod/frontend-url` (`frontend.ts:88-91`)
 
 Note the CloudFront distribution ID from the CDK outputs (or from the AWS
@@ -500,6 +536,16 @@ both name `dedup_key`, with the same 20-minute loss window.
 
 ### 5c. First app deploy via the workflow
 
+EB never builds the image. The workflow (or a workstation, below) builds
+`apps/api/Dockerfile` for `linux/amd64`, pushes it to the ECR repository
+`the-drop-api-prod` tagged with the commit SHA, and hands EB a bundle that holds
+only `Dockerrun.aws.json` (version 1, naming that image, container port 3000) and
+`.ebextensions/`. EB pulls the image with the instance role's pull-only ECR
+permissions and starts it. The repository has immutable tags, so the script skips
+the build and push when the SHA's tag already exists, which keeps re-runs safe. It
+keeps the newest 20 images; the version labels in EB point at tags, so a rollback
+past 20 deploys has no image to pull (section 7).
+
 The deploy workflow triggers automatically after a successful CI run on the
 `main` branch (`deploy.yml:15-18`). To trigger it:
 
@@ -523,14 +569,16 @@ which EB rejects until the environment is Ready. If EB stays busy so long that
 less than 12 minutes of the 20 are left, the run fails without updating; re-run
 it once EB is Ready.
 
-Re-running CI for a commit from before this check existed fails at the missing
-`deploy-api.mjs`, after the bundle upload. Deploy a newer commit instead; a
-rollback is the manual `update-environment` in section 7.
+Re-running CI for a commit from before the image flow fails at the missing
+`build-api-image.sh`, before anything is uploaded, so EB is never handed that commit's
+Dockerfile bundle (section 6g). Deploy a newer commit instead; a rollback is the manual
+`update-environment` in section 7.
 
 The first deploy will:
 
-1. Write the commit SHA to `apps/api/build-info.json`, then build and upload
-   the API bundle to `s3://the-drop-deploy-artifacts-prod/`
+1. Write the commit SHA to `apps/api/build-info.json`, build the image with it
+   inside, push it to ECR (unless the tag exists), then upload the small EB
+   bundle to `s3://the-drop-deploy-artifacts-prod/`
 2. Create an EB application version (unless one with that label exists)
 3. Wait for any update still running to finish, then update the environment to
    that version, unless a re-run finds it Ready and Green there with CloudFront
@@ -559,7 +607,7 @@ The first deploy will:
 If step 3, 4 or 5 fails, the job stops and the frontend is not touched. The
 steps have timeouts above the scripts' worst cases (35 and 8 minutes, which
 allow for AWS CLI calls killed after 120 seconds), so the scripts report the
-failure, not GitHub. The job has a 60-minute timeout.
+failure, not GitHub. The job has a 75-minute timeout (the image build and push get 15 minutes).
 
 A migration failure shows up as step 5 timing out (health never reports the new
 SHA), not as an EB error. Look in the EB logs for `"event":"migrations"` (log
@@ -587,14 +635,13 @@ minute before, and the minute covers any skew between the two clocks. An ERROR
 event that appears after the cutoff and isn't from this update means something
 else changed the environment during the deploy.
 
-EB will pull the Docker image, build it from the Dockerfile
-(`apps/api/Dockerfile`), and start the container. On boot, the app:
+EB will pull the image from ECR and start the container. On boot, the app:
 
-1. Reads `SSM_PARAM_PREFIX=/the-drop/prod` (set by `api.ts:196-200`)
+1. Reads `SSM_PARAM_PREFIX=/the-drop/prod` (set by `api.ts:217-221`)
 2. Calls `loadSecretsFromSsm` which fetches all params under that prefix
    (`secrets.ts:17-34`)
 3. Constructs `DATABASE_URL` from `DB_HOST`, `DB_PORT`, `DB_NAME`,
-   `DB_USER` (EB env vars from `api.ts:161-180`) + `DB_PASSWORD` (from SSM)
+   `DB_USER` (EB env vars from `api.ts:182-201`) + `DB_PASSWORD` (from SSM)
    (`secrets.ts:37-39`)
 4. Validates the full env schema (`config/index.ts`), including that `DATABASE_URL`
    has no query string
@@ -603,6 +650,51 @@ EB will pull the Docker image, build it from the Dockerfile
    section 5b). Nothing below runs until this finishes; a failure exits the process
 7. Starts the Express server on port 3000 (`server.ts`)
 8. Starts the SQS poller if `SQS_QUEUE_URL` is set (`server.ts`)
+
+### First app deploy from a workstation
+
+Do this once, after `cdk deploy` has created the repository (5a), instead of waiting
+for the workflow. Run it in Git Bash from the repo root, on a commit that is pushed
+and passed CI, with credentials for the deploy user (or an admin). Docker must be
+running. The SHA must be a commit made after the image flow landed: an older label
+such as the failed source bundle `069df192...` already exists in EB, so the label
+check would skip creating it and EB would redeploy that bundle.
+
+```bash
+export AWS_REGION=us-east-2
+export SHA=$(git rev-parse HEAD)
+export EB_ENVIRONMENT=the-drop-api-prod
+export CLOUDFRONT_DIST_ID=EZVMLKLD7NY39
+
+# Build, push to ECR (skipped if the tag exists), write deploy.zip
+bash infra/cdk/scripts/build-api-image.sh
+
+aws s3 cp deploy.zip "s3://the-drop-deploy-artifacts-prod/api/$SHA.zip"
+aws elasticbeanstalk create-application-version \
+  --application-name the-drop-api-prod --version-label "$SHA" \
+  --source-bundle "S3Bucket=the-drop-deploy-artifacts-prod,S3Key=api/$SHA.zip"
+
+# Roll out, then check through CloudFront (same scripts as the workflow)
+node infra/cdk/scripts/deploy-api.mjs rollout
+node infra/cdk/scripts/deploy-api.mjs verify
+
+# Frontend, only after verify passes. The SPA build is not in the repo checkout.
+npm ci && npx turbo run build --filter=@the-drop/web
+aws s3 sync apps/web/dist/assets/ s3://the-drop-frontend-prod/assets/ \
+  --delete --cache-control "public, max-age=31536000, immutable"
+aws s3 sync apps/web/dist/ s3://the-drop-frontend-prod/ \
+  --delete --exclude "assets/*" --exclude "index.html" \
+  --cache-control "public, max-age=300"
+aws s3 cp apps/web/dist/index.html s3://the-drop-frontend-prod/index.html \
+  --cache-control "public, max-age=0, must-revalidate"
+
+# MSYS_NO_PATHCONV=1: without it Git Bash rewrites "/index.html" into a Windows path
+MSYS_NO_PATHCONV=1 aws cloudfront create-invalidation \
+  --distribution-id "$CLOUDFRONT_DIST_ID" --paths "/index.html"
+```
+
+If the `create-application-version` call says the label exists, that is fine on a
+re-run (the bundle was uploaded again, which is harmless); go on to `rollout`.
 
 ### 5d. Set CLOUDFRONT_DIST_ID (if not done already)
 
@@ -643,7 +735,7 @@ EB_CNAME=the-drop-api-prod.us-east-2.elasticbeanstalk.com
   CA bundle or `DB_HOST` is wrong. It fails closed; don't set `sslmode` in the URL (config refuses
   it) and don't turn certificate checking off.
 - **F5.** **Before announcing, deploy a second, trivial commit.** Its log should show `applied:0`.
-  Read `/var/log/eb-engine.log` in the bundle logs for the order of image build, old-container
+  Read `/var/log/eb-engine.log` in the bundle logs for the order of image pull, old-container
   stop, new-container start and hooks, and compare the old container's last log time with the new
   container's `migrations` line. This settles whether EB stops the old container before it
   starts the new one (the README's "releases must not overlap" contract depends on it).
@@ -780,7 +872,7 @@ added to the instance (its nginx server block must append `X-Forwarded-For`).
 
 ### 6a. EB solution stack retirement
 
-`infra/cdk/lib/constructs/api.ts:82` hardcodes:
+`infra/cdk/lib/constructs/api.ts:96` hardcodes:
 
 ```
 64bit Amazon Linux 2023 v4.15.3 running Docker
@@ -800,7 +892,7 @@ aws elasticbeanstalk list-available-solution-stacks \
   --output table
 ```
 
-If `v4.15.3` is not listed, replace the string in `api.ts:82` with the
+If `v4.15.3` is not listed, replace the string in `api.ts:96` with the
 newest listed version before deploying.
 
 ### 6b. CloudFront-to-EB traffic is unencrypted
@@ -897,6 +989,22 @@ Compare the header value with the new parameter. If it is still the old value,
 the deploy didn't pick up the change; don't restart the app, or every request
 gets a 403. Then rerun step 1 of section 5e.
 
+### 6g. The t3.micro can't build the image
+
+The first prod deploy (2026-12-22) gave EB a source bundle with the Dockerfile, so EB
+built the image on the instance. It failed: no response from the instance for about
+14 minutes (21:06 to 21:20 UTC), "instances have not responded in the allowed command
+timeout", then "Failed to deploy application". The health agent reported "No data
+received from the instance" for 13+ minutes, and CPU sat flat near 53% (one core
+pegged) with a 0 credit balance in unlimited mode, which points at Node GC thrash in
+`npm ci` and `tsc` under 1 GB of RAM. No OOM kill showed in the console output, so the
+memory cause is inferred, not proven.
+
+A bigger instance would break the budget, so the image is built off the instance
+(section 5c) and EB only pulls it. **Never hand EB a bundle with a Dockerfile again.**
+`build-api-image.sh` is the only thing that should write the bundle. If the bundle is
+ever changed, `unzip -l` it: it must hold `Dockerrun.aws.json` and `.ebextensions/` only.
+
 ## 7. Rollback and Teardown
 
 ### After a failed migration
@@ -965,7 +1073,7 @@ aws elasticbeanstalk retrieve-environment-info --environment-name the-drop-api-p
 
 ### EB failed deploy rollback
 
-The environment type is SingleInstance (`api.ts:133`). EB doesn't use an HTTP
+The environment type is SingleInstance (`api.ts:147`). EB doesn't use an HTTP
 health-check URL there (`healthcheck.config` only takes effect behind a load
 balancer), and it does not reliably roll back a failed deploy. A failed deploy
 can leave the environment degraded on the new version. The workflow's deploy
@@ -976,6 +1084,17 @@ Roll back manually:
 aws elasticbeanstalk update-environment \
   --environment-name the-drop-api-prod \
   --version-label PREVIOUS_VERSION_LABEL
+```
+
+Each label is a commit SHA, and its bundle names the image tagged with that SHA in
+ECR, so this works for any label from the image flow while that image still exists.
+The repository keeps the newest 20 images; a label older than that has no image to
+pull and the update fails. Labels from before the image flow hold a Dockerfile bundle
+(section 6g), so never roll back to one. Check the image exists first:
+
+```bash
+aws ecr describe-images --repository-name the-drop-api-prod \
+  --image-ids imageTag=PREVIOUS_VERSION_LABEL --query 'imageDetails[0].imagePushedAt'
 ```
 
 List available versions:
@@ -1006,6 +1125,7 @@ cdk destroy TheDropStack-prod --context env=prod
 | ------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | S3: `the-drop-frontend-prod`         | RETAIN (`frontend.ts:42`)           | Avoid accidental data loss in prod                                                                    | Versioned (`frontend.ts:41`), so `rb --force` fails with BucketNotEmpty. Delete all versions first (see below)             |
 | S3: `the-drop-deploy-artifacts-prod` | RETAIN (`deploy-artifacts.ts:24`)   | EB re-reads the live version's bundle from here on instance replacement (`deploy-artifacts.ts:25-27`) | Empty and delete: `aws s3 rb s3://the-drop-deploy-artifacts-prod --force`                                                  |
+| ECR: `the-drop-api-prod`             | RETAIN (`api-image.ts`)             | Same as the artifacts bucket: no CDK-provisioned Lambda to empty it                                   | Delete: `aws ecr delete-repository --repository-name the-drop-api-prod --force`                                            |
 | RDS: `the-drop-prod`                 | SNAPSHOT (`database.ts:49`)         | CloudFormation takes a final snapshot before deleting the instance. The snapshot persists.            | Delete snapshot: `aws rds delete-db-snapshot --db-snapshot-identifier SNAPSHOT_ID` (or keep it as a backup)                |
 | RDS deletion protection              | Enabled for prod (`database.ts:48`) | Prevents accidental deletion                                                                          | Disable before destroy: `aws rds modify-db-instance --db-instance-identifier the-drop-prod --no-deletion-protection`       |
 | SSM parameters                       | Not managed by CDK (hand-created)   | CDK only references them, does not own them                                                           | Delete each one: `aws ssm delete-parameter --name "/the-drop/prod/db-password"` (repeat for each parameter from section 2) |

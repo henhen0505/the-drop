@@ -6,6 +6,7 @@ import { DatabaseConstruct } from './constructs/database';
 import { ApiConstruct } from './constructs/api';
 import { FrontendConstruct } from './constructs/frontend';
 import { JobsConstruct } from './constructs/jobs';
+import { ApiImageConstruct } from './constructs/api-image';
 import { DeployArtifactsConstruct } from './constructs/deploy-artifacts';
 
 export interface TheDropStackProps extends StackProps {
@@ -45,6 +46,8 @@ export class TheDropStack extends Stack {
 
     const jobs = new JobsConstruct(this, 'Jobs', { envName });
 
+    const apiImage = new ApiImageConstruct(this, 'ApiImage', { envName });
+
     const api = new ApiConstruct(this, 'Api', {
       envName,
       vpc: network.vpc,
@@ -52,6 +55,7 @@ export class TheDropStack extends Stack {
       database: database.instance,
       secrets,
       jobQueue: jobs.queue,
+      imageRepository: apiImage.repository,
       trustProxyHops: behindCloudFront ? 2 : 1,
     });
 

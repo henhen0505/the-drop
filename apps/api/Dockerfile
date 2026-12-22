@@ -38,8 +38,8 @@ COPY --from=builder /app/apps/api/src/db/migrations/*.sql ./apps/api/dist/db/mig
 COPY --from=builder /app/apps/api/src/db/migrations/meta/_journal.json ./apps/api/dist/db/migrations/meta/
 # The CA bundle db/client.ts trusts for RDS when deployed. Committed, not fetched at build time.
 COPY --from=builder /app/apps/api/certs/rds-global-bundle.pem ./apps/api/certs/
-# build-info.json is written by the deploy workflow only. The [n] makes it a wildcard, which may
-# match nothing, so a local build without the file still succeeds.
+# build-info.json is written by infra/cdk/scripts/build-api-image.sh only. The [n] makes it a
+# wildcard, which may match nothing, so a local build without the file still succeeds.
 COPY --from=builder /app/apps/api/package.json /app/apps/api/build-info.jso[n] ./apps/api/
 
 USER appuser

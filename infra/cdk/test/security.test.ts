@@ -262,3 +262,110 @@ describe('stack protection', () => {
     expect(terminationProtection('dev')).toBe(false);
   });
 });
+
+function resourcesOfType(s: Synth, type: string): Json[] {
+  return Object.values(s.resources).filter((r) => r.Type === type);
+}
+
+function apiRepository(s: Synth): { id: string; res: Json } {
+  const ids = Object.keys(s.resources).filter(
+    (id) => s.resources[id]!.Type === 'AWS::ECR::Repository',
+  );
+  expect(ids).toHaveLength(1);
+  return { id: ids[0]!, res: s.resources[ids[0]!]! };
+}
+
+// Every statement in the policies attached to the EB instance role.
+function instanceRoleStatements(s: Synth): Json[] {
+  const roleId = Object.keys(s.resources).find(
+    (id) =>
+      s.resources[id]!.Type === 'AWS::IAM::Role' &&
+      JSON.stringify(s.resources[id]!.Properties.AssumeRolePolicyDocument).includes(
+        'ec2.amazonaws.com',
+      ),
+  );
+  expect(roleId).toBeDefined();
+  return resourcesOfType(s, 'AWS::IAM::Policy')
+    .filter((p) => (p.Properties.Roles as Json[]).some((r) => r.Ref === roleId))
+    .flatMap((p) => p.Properties.PolicyDocument.Statement as Json[]);
+}
+
+const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
+
+const ecrStatements = (s: Synth): Json[] =>
+  instanceRoleStatements(s).filter((st) =>
+    asArray(st.Action).some((a) => String(a).startsWith('ecr:')),
+  );
+
+describe('API image repository', () => {
+  it.each([
+    ['prod', prod],
+    ['dev', dev],
+  ] as const)(
+    'C16: %s repository scans on push, has immutable tags and default encryption',
+    (name, s) => {
+      const { res } = apiRepository(s);
+      expect(res.Properties.RepositoryName).toBe(`the-drop-api-${name}`);
+      expect(res.Properties.ImageScanningConfiguration).toEqual({ ScanOnPush: true });
+      expect(res.Properties.ImageTagMutability).toBe('IMMUTABLE');
+      // No KMS key: the default AES256 encryption, which costs nothing.
+      expect(res.Properties.EncryptionConfiguration).toBeUndefined();
+      expect(res.DeletionPolicy).toBe('Retain');
+    },
+  );
+
+  it('C17: the repository keeps the newest 20 images', () => {
+    const policy = JSON.parse(
+      apiRepository(prod).res.Properties.LifecyclePolicy.LifecyclePolicyText,
+    );
+    expect(policy.rules).toHaveLength(1);
+    expect(policy.rules[0].selection).toMatchObject({
+      countType: 'imageCountMoreThan',
+      countNumber: 20,
+    });
+    expect(policy.rules[0].action).toEqual({ type: 'expire' });
+  });
+
+  it('C18: the instance role can pull from the repository and nothing else in ECR', () => {
+    const allowed = new Set<string>();
+    for (const st of ecrStatements(prod)) {
+      expect(st.Effect).toBe('Allow');
+      asArray(st.Action).forEach((a) => allowed.add(String(a)));
+    }
+    expect([...allowed].sort()).toEqual([
+      'ecr:BatchCheckLayerAvailability',
+      'ecr:BatchGetImage',
+      'ecr:DescribeRepositories',
+      'ecr:GetAuthorizationToken',
+      'ecr:GetDownloadUrlForLayer',
+      'ecr:GetRepositoryPolicy',
+      'ecr:ListImages',
+    ]);
+  });
+
+  it('C19: the pull actions are scoped to the repository; only the token call is on *', () => {
+    const repoArn = { 'Fn::GetAtt': [apiRepository(prod).id, 'Arn'] };
+    for (const st of ecrStatements(prod)) {
+      const actions = asArray(st.Action);
+      if (actions.includes('ecr:GetAuthorizationToken')) {
+        expect(actions).toEqual(['ecr:GetAuthorizationToken']);
+        expect(st.Resource).toBe('*');
+      } else {
+        expect(st.Resource).toEqual(repoArn);
+      }
+    }
+  });
+
+  it('C20: no role or policy in the stack can push images', () => {
+    const push = /ecr:(PutImage|InitiateLayerUpload|UploadLayerPart|CompleteLayerUpload|\*)/;
+    expect(JSON.stringify(resourcesOfType(prod, 'AWS::IAM::Policy'))).not.toMatch(push);
+    expect(JSON.stringify(resourcesOfType(prod, 'AWS::ECR::Repository'))).not.toMatch(push);
+  });
+
+  it('C21: the repository URI is a stack output', () => {
+    const out = prod.template.toJSON().Outputs as Json;
+    const uri = Object.entries(out).find(([k]) => k.includes('ApiRepositoryUri'));
+    expect(uri).toBeDefined();
+    expect(JSON.stringify(uri![1])).toContain('.dkr.ecr.');
+  });
+});

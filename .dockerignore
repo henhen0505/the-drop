@@ -1,0 +1,12 @@
+# Build context for apps/api/Dockerfile is the monorepo root. Keep the host's installs and build
+# output out of it: they are large, and on a workstation node_modules holds the wrong platform's
+# binaries. The Dockerfile runs npm ci and the build itself.
+**/node_modules
+**/dist
+**/.git
+**/.turbo
+**/cdk.out
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
